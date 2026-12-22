@@ -1,0 +1,1068 @@
+import * as THREE from '../vendor/three.module.min.js';
+import { buildRatchaburiWorld, MEMORY_ITEMS_DEF, QUESTS_DEF } from './world.js';
+import { PixelCharacter } from './player.js';
+import { MusicBoxPlayer } from './musicbox.js';
+import { MultiplayerClient } from './net.js';
+import { buildExtras, inPier, PIER } from './extras.js';
+
+// --- DOM References ---
+const canvas = document.getElementById('game-canvas');
+const btnLockLandscape = document.getElementById('btn-lock-landscape');
+const titleOverlay = document.getElementById('title-overlay');
+const hudTop = document.getElementById('hud-top');
+const hudBottom = document.getElementById('hud-bottom');
+const mobileControls = document.getElementById('mobile-controls');
+const locationLabel = document.getElementById('location-label');
+const onlineBadge = document.getElementById('online-badge');
+const robinsonDistEl = document.getElementById('robinson-dist');
+const memoryBadge = document.getElementById('memory-badge');
+const fpsBadge = document.getElementById('fps-badge');
+const toastBanner = document.getElementById('toast-banner');
+const tandemPrompt = document.getElementById('tandem-prompt');
+const interactPrompt = document.getElementById('interact-prompt');
+
+const nicknameInput = document.getElementById('nickname-input');
+const shirtPicker = document.getElementById('shirt-picker');
+const musicStartCheck = document.getElementById('music-start-check');
+const btnEnter = document.getElementById('btn-enter');
+
+// Audio UI
+const btnMusic = document.getElementById('btn-music');
+const volumePopover = document.getElementById('volume-popover');
+const trackNameLabel = document.getElementById('track-name-label');
+const btnToggleMusic = document.getElementById('btn-toggle-music');
+const btnNextTrack = document.getElementById('btn-next-track');
+const volumeSlider = document.getElementById('volume-slider');
+const volumeValue = document.getElementById('volume-value');
+const ambienceCheck = document.getElementById('ambience-check');
+
+// Quest UI
+const btnTime = document.getElementById('btn-time');
+const timePill = document.getElementById('time-pill');
+const btnQuests = document.getElementById('btn-quests');
+const questDonePill = document.getElementById('quest-done-pill');
+const questTracker = document.getElementById('quest-tracker');
+const questTrackerTitle = document.getElementById('quest-tracker-title');
+const questTrackerDesc = document.getElementById('quest-tracker-desc');
+const questModal = document.getElementById('quest-modal');
+const btnCloseQuest = document.getElementById('btn-close-quest');
+const questListEl = document.getElementById('quest-list');
+
+// Notebook & Connection UI
+const btnNotebook = document.getElementById('btn-notebook');
+const notebookModal = document.getElementById('notebook-modal');
+const btnCloseNotebook = document.getElementById('btn-close-notebook');
+const memoryListEl = document.getElementById('memory-list');
+const btnConn = document.getElementById('btn-conn');
+const connDot = document.getElementById('conn-dot');
+const connModal = document.getElementById('conn-modal');
+const btnCloseConn = document.getElementById('btn-close-conn');
+const connStatusText = document.getElementById('conn-status-text');
+const wsUrlInput = document.getElementById('ws-url-input');
+const btnConnectWs = document.getElementById('btn-connect-ws');
+const chatForm = document.getElementById('chat-form');
+const chatInput = document.getElementById('chat-input');
+
+// Mobile Touch UI
+const joystickZone = document.getElementById('joystick-zone');
+const joystickKnob = document.getElementById('joystick-knob');
+const touchJump = document.getElementById('touch-jump');
+const touchBike = document.getElementById('touch-bike');
+const touchTandem = document.getElementById('touch-tandem');
+const touchEmote = document.getElementById('touch-emote');
+
+// --- Landscape-Only Enforcement ---
+function checkOrientation() {
+  const isPortrait = window.innerHeight > window.innerWidth;
+  document.body.classList.toggle('is-portrait', isPortrait);
+}
+checkOrientation();
+window.addEventListener('resize', checkOrientation);
+window.addEventListener('orientationchange', checkOrientation);
+
+async function tryLockLandscape() {
+  try {
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    }
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock('landscape');
+    }
+  } catch (_) {}
+  checkOrientation();
+}
+btnLockLandscape.addEventListener('click', tryLockLandscape);
+
+// --- Three.js Renderer (Tuned for High FPS + Crisp Bright Visuals) ---
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.25, 340);
+const sunLight = new THREE.DirectionalLight(0xfff4d6, 1.3);
+
+function resizeRenderer() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  // Cap DPR at 1.25 to keep GPU fillrate ultra-fast toward 120 FPS
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  checkOrientation();
+}
+resizeRenderer();
+window.addEventListener('resize', resizeRenderer);
+
+const world = buildRatchaburiWorld(scene, sunLight);
+const extras = buildExtras(scene, world);
+const musicBox = new MusicBoxPlayer((trackName) => {
+  trackNameLabel.textContent = `เพลง: ${trackName}`;
+});
+
+// --- Game & Quest State ---
+let joined = false;
+let selectedShirt = '#f6f1e3';
+const collectedIds = new Set();
+const completedQuests = new Set();
+let activeQuestId = null;
+let nearbyBikeDriver = null; // { id, name, rp }
+let nearbyStall = null;
+let nearbyTable = null;
+const vel = { x: 0, z: 0 };
+
+const selfState = {
+  name: 'น้องปั้น',
+  shirt: selectedShirt,
+  x: (Math.random() - 0.5) * 4.0,
+  y: 0,
+  z: 7.5 + (Math.random() - 0.5) * 1.5,
+  vy: 0,
+  rot: Math.PI,
+  moving: false,
+  bike: false,
+  riding_on: 0,
+  held: '',
+  seated: false,
+  emote: '',
+  chat: '',
+  collected: 0,
+};
+
+const selfAvatar = new PixelCharacter({ name: selfState.name, shirt: selfState.shirt, isSelf: true });
+selfAvatar.group.position.set(selfState.x, 0, selfState.z);
+selfAvatar.group.rotation.y = selfState.rot;
+scene.add(selfAvatar.group);
+
+const remotePlayers = new Map(); // id -> { avatar, name, targetX, targetY, targetZ, targetRot, moving, bike, riding_on, lastEmote, lastChat }
+
+// Camera state
+let camYaw = 0;
+let camPitch = 0.34;
+let camDist = 9.8;
+let isDraggingCam = false;
+let lastPointerX = 0;
+let lastPointerY = 0;
+
+// Input state
+const keys = {};
+const joy = { active: false, id: null, dx: 0, dy: 0 };
+
+// FPS & Frame-Time Telemetry
+const perfStats = {
+  samples: [],
+  minFps: Infinity,
+  maxFps: 0,
+  lastReportAt: performance.now(),
+  framesSinceReport: 0,
+  currentFps: 0,
+  avgFrameMs: 0,
+};
+
+// --- Open Shared Rust Server Multiplayer ---
+const net = new MultiplayerClient({
+  onStatus(status, message) {
+    connDot.className = `conn-dot ${status}`;
+    connStatusText.textContent = message;
+    wsUrlInput.value = net.wsUrl || '';
+  },
+  onWelcome(id, players) {
+    for (const p of players) {
+      if (p.id !== id) upsertRemotePlayer(p);
+    }
+    updateOnlineCount();
+  },
+  onPlayerUpdate(player) {
+    if (!player || player.id === net.playerId) return;
+    upsertRemotePlayer(player);
+    updateOnlineCount();
+  },
+  onPlayerLeave(id) {
+    const rp = remotePlayers.get(id);
+    if (rp) {
+      scene.remove(rp.avatar.group);
+      remotePlayers.delete(id);
+      if (selfState.riding_on === id) {
+        dismountTandem('เพื่อนออกจากเซิร์ฟเวอร์แล้ว ลงจากเบาะซ้อนท้ายอัตโนมัติ');
+      }
+      updateOnlineCount();
+    }
+  },
+});
+
+function upsertRemotePlayer(p) {
+  let rp = remotePlayers.get(p.id);
+  if (!rp) {
+    const avatar = new PixelCharacter({ name: p.name || `เพื่อน #${p.id}`, shirt: p.shirt || '#7dc2e8' });
+    avatar.group.position.set(p.x || 0, p.y || 0, p.z || 6);
+    avatar.group.rotation.y = p.rot || 0;
+    scene.add(avatar.group);
+    rp = {
+      id: p.id,
+      name: p.name || `เพื่อน #${p.id}`,
+      avatar,
+      targetX: p.x || 0,
+      targetY: p.y || 0,
+      targetZ: p.z || 6,
+      targetRot: p.rot || 0,
+      moving: !!p.moving,
+      bike: !!p.bike,
+      riding_on: p.riding_on || 0,
+      lastEmote: '',
+      lastChat: '',
+    };
+    remotePlayers.set(p.id, rp);
+  }
+  rp.name = p.name || rp.name;
+  rp.avatar.setAppearance(rp.name, p.shirt);
+  rp.bike = !!p.bike;
+  rp.riding_on = p.riding_on || 0;
+  rp.avatar.setBike(rp.bike);
+  rp.avatar.setPassenger(rp.riding_on > 0);
+  if (rp.avatar.heldItem === 'fishbucket' && !p.held && inPier(p.x, p.z)) extras.releaseFish(p.x);
+  rp.avatar.setHeldItem(p.held || '');
+  rp.avatar.setSeated(!!p.seated);
+
+  rp.targetX = typeof p.x === 'number' ? p.x : rp.targetX;
+  rp.targetY = typeof p.y === 'number' ? p.y : rp.targetY;
+  rp.targetZ = typeof p.z === 'number' ? p.z : rp.targetZ;
+  rp.targetRot = typeof p.rot === 'number' ? p.rot : rp.targetRot;
+  rp.moving = !!p.moving;
+
+  if (p.chat && p.chat !== rp.lastChat) {
+    rp.lastChat = p.chat;
+    rp.avatar.showBubble(p.chat, 4.5);
+  } else if (p.emote && p.emote !== rp.lastEmote) {
+    rp.lastEmote = p.emote;
+    rp.avatar.showBubble(p.emote, 3.6);
+  }
+}
+
+function updateOnlineCount() {
+  const total = 1 + remotePlayers.size;
+  onlineBadge.textContent = `ออนไลน์: ${total} คน (เซิร์ฟเวอร์รวม)`;
+}
+
+// --- Toast Helper ---
+let toastTimer = null;
+function showToast(text, ms = 3200) {
+  toastBanner.textContent = text;
+  toastBanner.classList.remove('hidden');
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastBanner.classList.add('hidden'), ms);
+}
+
+
+// --- Time of Day Cycle (เช้า -> เย็น -> ค่ำเปิดไฟตลาดริมน้ำ) ---
+const TIME_MODES = [
+  { id: 'morning', pill: 'เช้า', toast: 'เปลี่ยนเวลาเป็น: แดดเช้าสดใส ริมแม่น้ำแม่กลอง' },
+  { id: 'evening', pill: 'เย็น', toast: 'เปลี่ยนเวลาเป็น: แสงเย็น Golden Hour เปิดไฟตลาดริมน้ำ' },
+  { id: 'night', pill: 'ค่ำ', toast: 'เปลี่ยนเวลาเป็น: ค่ำคืนเปิดไฟตลาดเก่าโคยกี๊ & ดาวเต็มฟ้า' },
+];
+let timeModeIdx = 0;
+
+function applyTimeOfDay(modeId, silent = false) {
+  const idx = TIME_MODES.findIndex((m) => m.id === modeId);
+  timeModeIdx = idx >= 0 ? idx : 0;
+  const info = TIME_MODES[timeModeIdx];
+  world.setTimeOfDay(info.id);
+  if (timePill) timePill.textContent = info.pill;
+  if (!silent) showToast(info.toast, 3000);
+}
+
+function cycleTimeOfDay() {
+  timeModeIdx = (timeModeIdx + 1) % TIME_MODES.length;
+  applyTimeOfDay(TIME_MODES[timeModeIdx].id, false);
+}
+
+if (btnTime) {
+  btnTime.addEventListener('click', () => cycleTimeOfDay());
+}
+
+// --- Quest System ---
+function acceptQuest(questId) {
+  if (completedQuests.has(questId)) return;
+  activeQuestId = questId;
+  world.setActiveQuestBeacon(questId);
+  const q = QUESTS_DEF.find((item) => item.id === questId);
+  musicBox.playEmotePop();
+  renderQuests();
+  questModal.classList.add('hidden');
+  if (q) showToast(`รับเควสแล้ว: ${q.title}`);
+}
+
+function completeQuest(quest) {
+  if (completedQuests.has(quest.id)) return;
+  completedQuests.add(quest.id);
+  if (activeQuestId === quest.id) {
+    activeQuestId = null;
+    world.setActiveQuestBeacon(null);
+  }
+  musicBox.playQuestComplete();
+  renderQuests();
+  showToast(`ผ่านเควสสำเร็จ! "${quest.title}" (${completedQuests.size}/${QUESTS_DEF.length})`, 4200);
+}
+
+function renderQuests() {
+  questDonePill.textContent = `${completedQuests.size}/${QUESTS_DEF.length}`;
+  questListEl.innerHTML = '';
+
+  for (const q of QUESTS_DEF) {
+    const isDone = completedQuests.has(q.id);
+    const isActive = activeQuestId === q.id;
+    const li = document.createElement('li');
+    li.className = `memory-item ${isDone ? 'found' : isActive ? 'active-q' : ''}`;
+
+    let actionHtml = '';
+    if (isDone) {
+      actionHtml = '<span class="memory-status">ผ่านแล้ว</span>';
+    } else if (isActive) {
+      actionHtml = '<span class="memory-status">กำลังทำ</span>';
+    } else {
+      actionHtml = `<button type="button" class="classic-btn small leaf accept-q-btn" data-qid="${q.id}">รับเควส</button>`;
+    }
+
+    li.innerHTML = `
+      <div>
+        <div class="memory-name">${q.title}</div>
+        <div class="memory-place">${q.desc}</div>
+      </div>
+      ${actionHtml}
+    `;
+    questListEl.appendChild(li);
+  }
+
+  questListEl.querySelectorAll('.accept-q-btn').forEach((btn) => {
+    btn.addEventListener('click', () => acceptQuest(btn.dataset.qid));
+  });
+
+  updateQuestTracker();
+}
+
+function updateQuestTracker() {
+  if (!activeQuestId) {
+    if (completedQuests.size === QUESTS_DEF.length) {
+      questTracker.classList.remove('hidden');
+      questTrackerTitle.textContent = 'พิชิตครบทุกเควสเมืองราชบุรีแล้ว!';
+      questTrackerDesc.textContent = 'ปั่นเล่นชมเมืองหรือซ้อนท้ายเพื่อนต่อได้ตามสบาย';
+    } else {
+      questTracker.classList.add('hidden');
+    }
+    return;
+  }
+  const q = QUESTS_DEF.find((item) => item.id === activeQuestId);
+  if (!q) return;
+  questTracker.classList.remove('hidden');
+  questTrackerTitle.textContent = q.title;
+  if (q.type === 'reach') {
+    const dist = Math.round(Math.hypot(selfState.x - q.target.x, selfState.z - q.target.z));
+    questTrackerDesc.textContent = `เป้าหมาย: ${q.target.label} (เหลืออีก ${dist} ม.)`;
+  } else if (q.type === 'collect') {
+    questTrackerDesc.textContent = `เก็บของเล่นความทรงจำแล้ว ${collectedIds.size}/${q.goalCount} ชิ้น`;
+  }
+}
+
+function checkQuestProgress() {
+  if (!activeQuestId) return;
+  const q = QUESTS_DEF.find((item) => item.id === activeQuestId);
+  if (!q || completedQuests.has(q.id)) return;
+
+  if (q.type === 'reach') {
+    const dist = Math.hypot(selfState.x - q.target.x, selfState.z - q.target.z);
+    if (dist <= q.target.radius) {
+      completeQuest(q);
+    }
+  } else if (q.type === 'collect') {
+    if (collectedIds.size >= q.goalCount) {
+      completeQuest(q);
+    }
+  }
+}
+
+// --- Memory Notebook UI ---
+function renderNotebook() {
+  memoryListEl.innerHTML = '';
+  for (const def of MEMORY_ITEMS_DEF) {
+    const found = collectedIds.has(def.id);
+    const li = document.createElement('li');
+    li.className = `memory-item ${found ? 'found' : ''}`;
+    li.innerHTML = `
+      <div>
+        <div class="memory-name">${def.name}</div>
+        <div class="memory-place">${found ? def.desc : `พิกัด: ${def.place}`}</div>
+      </div>
+      <span class="memory-status">${found ? 'เก็บแล้ว' : 'ยังไม่พบ'}</span>
+    `;
+    memoryListEl.appendChild(li);
+  }
+  memoryBadge.textContent = `ความทรงจำ: ${collectedIds.size}/${MEMORY_ITEMS_DEF.length}`;
+}
+renderNotebook();
+renderQuests();
+
+// --- Tandem Bicycle Mount / Dismount ---
+function mountTandem(driver) {
+  if (!driver) return;
+  selfState.bike = false;
+  selfState.riding_on = driver.id;
+  selfAvatar.setBike(false);
+  selfAvatar.setPassenger(true);
+  musicBox.playBikeBell();
+  showToast(`นั่งซ้อนท้ายจักรยานของ ${driver.name} แล้ว! (กด F หรือ Space เพื่อลง)`, 3000);
+  net.sendState(selfState, true);
+}
+
+function dismountTandem(customMsg) {
+  if (!selfState.riding_on) return;
+  selfState.riding_on = 0;
+  selfState.x += 1.2;
+  selfAvatar.setPassenger(false);
+  musicBox.playEmotePop();
+  showToast(customMsg || 'ลงจากเบาะซ้อนท้ายจักรยานแล้ว', 2000);
+  net.sendState(selfState, true);
+}
+
+function toggleTandemAction() {
+  if (selfState.riding_on) {
+    dismountTandem();
+  } else if (nearbyBikeDriver) {
+    mountTandem(nearbyBikeDriver);
+  } else {
+    showToast('เข้าใกล้เพื่อนที่กำลังปั่นจักรยานเพื่อซ้อนท้ายนะ!', 2000);
+  }
+}
+
+function toggleBike() {
+  if (selfState.riding_on) {
+    dismountTandem();
+  }
+  selfState.bike = !selfState.bike;
+  selfAvatar.setBike(selfState.bike);
+  musicBox.playBikeBell();
+  showToast(
+    selfState.bike
+      ? 'ขึ้นจักรยานแล้ว! เพื่อนสามารถเดินมาใกล้แล้วกด F ซ้อนท้ายได้ (กด Shift ปั่นเร็ว)'
+      : 'จอดจักรยานเรียบร้อย',
+    2600
+  );
+  net.sendState(selfState, true);
+}
+
+// --- Title Screen & Join ---
+shirtPicker.addEventListener('click', (e) => {
+  const btn = e.target.closest('.shirt-swatch');
+  if (!btn) return;
+  shirtPicker.querySelectorAll('.shirt-swatch').forEach((b) => b.classList.remove('selected'));
+  btn.classList.add('selected');
+  selectedShirt = btn.dataset.shirt;
+  selfState.shirt = selectedShirt;
+  selfAvatar.setAppearance(selfState.name, selectedShirt);
+});
+
+function enterWorld() {
+  const typed = nicknameInput.value.trim();
+  selfState.name = typed || 'เด็กเมืองโอ่ง';
+  selfState.shirt = selectedShirt;
+  selfAvatar.setAppearance(selfState.name, selfState.shirt);
+
+  joined = true;
+  titleOverlay.classList.add('hidden');
+  hudTop.classList.remove('hud-hidden');
+  hudBottom.classList.remove('hud-hidden');
+  mobileControls.classList.remove('hud-hidden');
+
+  if (musicStartCheck.checked) {
+    musicBox.start();
+    btnMusic.classList.remove('muted');
+    btnToggleMusic.textContent = 'พักเพลง';
+  } else {
+    btnMusic.classList.add('muted');
+    btnToggleMusic.textContent = 'เล่นเพลง';
+  }
+
+  net.connect();
+  net.sendState(selfState, true);
+  // Auto-accept first scenic quest if none active
+  acceptQuest('q_snamya');
+}
+
+btnEnter.addEventListener('click', enterWorld);
+nicknameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') enterWorld();
+});
+
+// URL auto-join helper for automated verification
+const urlParams = new URLSearchParams(window.location.search);
+if (urlParams.get('name')) nicknameInput.value = urlParams.get('name');
+if (urlParams.get('shirt')) selectedShirt = urlParams.get('shirt');
+if (urlParams.get('autojoin') === '1') {
+  window.setTimeout(() => enterWorld(), 120);
+}
+
+// --- HUD Buttons ---
+btnMusic.addEventListener('click', () => volumePopover.classList.toggle('hidden'));
+btnToggleMusic.addEventListener('click', () => {
+  const playing = musicBox.toggle();
+  btnMusic.classList.toggle('muted', !playing);
+  btnToggleMusic.textContent = playing ? 'พักเพลง' : 'เล่นเพลง';
+});
+btnNextTrack.addEventListener('click', () => {
+  musicBox.nextTrack(false);
+  btnMusic.classList.remove('muted');
+  btnToggleMusic.textContent = 'พักเพลง';
+});
+volumeSlider.addEventListener('input', () => {
+  const val = Number(volumeSlider.value);
+  volumeValue.textContent = `${val}%`;
+  musicBox.setVolume(val / 100);
+});
+ambienceCheck.addEventListener('change', () => {
+  musicBox.setAmbienceEnabled(ambienceCheck.checked);
+});
+
+btnQuests.addEventListener('click', () => {
+  renderQuests();
+  questModal.classList.remove('hidden');
+});
+questTracker.addEventListener('click', () => {
+  renderQuests();
+  questModal.classList.remove('hidden');
+});
+btnCloseQuest.addEventListener('click', () => questModal.classList.add('hidden'));
+
+btnNotebook.addEventListener('click', () => {
+  renderNotebook();
+  notebookModal.classList.remove('hidden');
+});
+btnCloseNotebook.addEventListener('click', () => notebookModal.classList.add('hidden'));
+
+btnConn.addEventListener('click', () => connModal.classList.remove('hidden'));
+btnCloseConn.addEventListener('click', () => connModal.classList.add('hidden'));
+btnConnectWs.addEventListener('click', () => {
+  net.connect(wsUrlInput.value);
+  connModal.classList.add('hidden');
+});
+
+// Emotes & Chat
+function triggerEmote(text) {
+  selfState.emote = text;
+  selfState.chat = '';
+  selfAvatar.showBubble(text, 3.6);
+  if (text.includes('กริ๊ง')) musicBox.playBikeBell();
+  else musicBox.playEmotePop();
+  net.sendState(selfState, true);
+}
+
+document.querySelectorAll('.emote-btn').forEach((btn) => {
+  btn.addEventListener('click', () => triggerEmote(btn.dataset.emote));
+});
+
+chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const msg = chatInput.value.trim();
+  if (!msg) return;
+  selfState.chat = msg;
+  selfAvatar.showBubble(msg, 4.5);
+  musicBox.playEmotePop();
+  net.sendState(selfState, true);
+  chatInput.value = '';
+  chatInput.blur();
+});
+
+// --- Keyboard Controls ---
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
+    return;
+  }
+  keys[e.code] = true;
+  if (!joined) return;
+
+  if (e.code === 'Space') {
+    if (selfState.riding_on) dismountTandem();
+    else if (selfState.y <= 0.02) selfState.vy = 6.6;
+  } else if (e.code === 'KeyB') {
+    toggleBike();
+  } else if (e.code === 'KeyF') {
+    toggleTandemAction();
+  } else if (e.code === 'KeyE') {
+    performInteract();
+  } else if (e.code === 'KeyT') {
+    cycleTimeOfDay();
+  } else if (e.code === 'Digit1') triggerEmote('สวัสดี!');
+  else if (e.code === 'Digit2') triggerEmote('ซ้อนท้ายมั้ย?');
+  else if (e.code === 'Digit3') triggerEmote('ไปโรบินสันกัน!');
+  else if (e.code === 'Digit4') triggerEmote('ชิวมาก~');
+  else if (e.code === 'Digit5') triggerEmote('กริ๊งๆ!');
+});
+
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
+
+// Pointer camera drag
+canvas.addEventListener('pointerdown', (e) => {
+  if (!joined) return;
+  isDraggingCam = true;
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!isDraggingCam) return;
+  camYaw -= (e.clientX - lastPointerX) * 0.0055;
+  camPitch = Math.max(0.18, Math.min(0.82, camPitch + (e.clientY - lastPointerY) * 0.004));
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+});
+window.addEventListener('pointerup', () => { isDraggingCam = false; });
+
+// Mobile Touch Joystick & Buttons
+function updateJoystick(tx, ty) {
+  const rect = joystickZone.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  let dx = tx - cx;
+  let dy = ty - cy;
+  const maxR = 34;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+  joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  joy.dx = dx / maxR;
+  joy.dy = dy / maxR;
+}
+joystickZone.addEventListener('pointerdown', (e) => {
+  joy.active = true;
+  joy.id = e.pointerId;
+  joystickZone.setPointerCapture(e.pointerId);
+  updateJoystick(e.clientX, e.clientY);
+});
+joystickZone.addEventListener('pointermove', (e) => {
+  if (!joy.active || e.pointerId !== joy.id) return;
+  updateJoystick(e.clientX, e.clientY);
+});
+function resetJoystick() {
+  joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+  joystickKnob.style.transform = 'translate(0px, 0px)';
+}
+joystickZone.addEventListener('pointerup', resetJoystick);
+joystickZone.addEventListener('pointercancel', resetJoystick);
+
+touchJump.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (selfState.riding_on) dismountTandem();
+  else if (selfState.y <= 0.02) selfState.vy = 6.6;
+});
+touchBike.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleBike(); });
+touchTandem.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleTandemAction(); });
+const mobileEmotes = ['สวัสดี!', 'ซ้อนท้ายมั้ย?', 'ไปโรบินสันกัน!', 'ชิวมาก~', 'กริ๊งๆ!'];
+let mobileEmoteIdx = 0;
+touchEmote.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  triggerEmote(mobileEmotes[mobileEmoteIdx++ % mobileEmotes.length]);
+});
+
+
+function performInteract() {
+  if (!joined) return;
+  if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
+    selfState.held = '';
+    selfAvatar.setHeldItem('');
+    extras.releaseFish(selfState.x);
+    musicBox.playCollectChime();
+    showToast('ปล่อยปลาลงแม่น้ำแม่กลองแล้ว ขอให้สุขใจนะ', 3400);
+    net.sendState(selfState, true);
+    return;
+  }
+  if (selfState.seated) {
+    selfState.seated = false;
+    selfAvatar.setSeated(false);
+    showToast('ลุกออกจากโต๊ะแล้ว เดินเที่ยวต่อได้เลย', 2200);
+    net.sendState(selfState, true);
+    return;
+  }
+  if (nearbyTable && (!nearbyStall || nearbyTable.dist < nearbyStall.dist)) {
+    if (selfState.riding_on) dismountTandem();
+    if (selfState.bike) {
+      selfState.bike = false;
+      selfAvatar.setBike(false);
+    }
+    selfState.x = nearbyTable.seatX;
+    selfState.z = nearbyTable.seatZ;
+    selfState.y = 0;
+    selfState.rot = nearbyTable.seatRot;
+    selfState.moving = false;
+    selfState.seated = true;
+    selfAvatar.setSeated(true);
+    selfAvatar.group.position.set(selfState.x, 0, selfState.z);
+    selfAvatar.group.rotation.y = selfState.rot;
+    showToast(`นั่งพักกินข้าวที่${nearbyTable.label} (กด E หรือเดินเพื่อลุกขึ้น)`, 3400);
+    net.sendState(selfState, true);
+    return;
+  }
+  if (nearbyStall) {
+    selfState.held = nearbyStall.foodType || 'snack';
+    selfAvatar.setHeldItem(selfState.held);
+    musicBox.playCollectChime();
+    showToast(`ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}แล้ว! ถือเดินกินหรือไปนั่งโต๊ะข้างร้านได้เลย`, 4200);
+    triggerEmote('อร่อยจัง~ ขอบคุณครับ!');
+    net.sendState(selfState, true);
+  }
+}
+if (interactPrompt) {
+  interactPrompt.addEventListener('click', (e) => {
+    e.preventDefault();
+    performInteract();
+  });
+}
+
+// Collision Check
+function isBlocked(nx, nz) {
+  const r = 0.45;
+  if (!world.isInsidePlayableArea(nx, nz)) {
+    return true;
+  }
+  for (const c of world.colliders) {
+    if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Expose safe debug/telemetry handle for automated FPS & route verification
+window.__GAME_DEBUG__ = {
+  getState: () => ({
+    selfState: { ...selfState },
+    remoteCount: remotePlayers.size,
+    activeQuestId,
+    completedQuests: Array.from(completedQuests),
+    collectedCount: collectedIds.size,
+    trackName: musicBox.getCurrentTrackName(),
+    musicPlaying: musicBox.isPlaying,
+    perf: {
+      currentFps: perfStats.currentFps,
+      avgFrameMs: Number(perfStats.avgFrameMs.toFixed(2)),
+      minFps: perfStats.minFps === Infinity ? 0 : perfStats.minFps,
+      maxFps: perfStats.maxFps,
+      samples: perfStats.samples.slice(-20),
+    },
+  }),
+  teleportTo: (x, z) => {
+    selfState.x = x;
+    selfState.z = z;
+    selfState.y = 0;
+    net.sendState(selfState, true);
+  },
+  acceptQuest,
+  mountNearest: () => toggleTandemAction(),
+  interact: () => performInteract(),
+  setTimeOfDay: (m) => applyTimeOfDay(m, false),
+};
+
+// --- Main Loop ---
+const clock = new THREE.Clock();
+let lastZone = '';
+let lastFrameTime = performance.now();
+
+function tick() {
+  requestAnimationFrame(tick);
+  const nowPerf = performance.now();
+  const rawFrameMs = nowPerf - lastFrameTime;
+  lastFrameTime = nowPerf;
+  const dt = Math.min(0.05, clock.getDelta());
+  const elapsed = clock.elapsedTime;
+
+  // Update FPS & frame time telemetry every 500ms
+  perfStats.framesSinceReport++;
+  if (nowPerf - perfStats.lastReportAt >= 500) {
+    const spanMs = nowPerf - perfStats.lastReportAt;
+    const fps = Math.round((perfStats.framesSinceReport * 1000) / spanMs);
+    const frameMs = spanMs / Math.max(1, perfStats.framesSinceReport);
+    perfStats.currentFps = fps;
+    perfStats.avgFrameMs = frameMs;
+    if (fps > 0) {
+      perfStats.minFps = Math.min(perfStats.minFps, fps);
+      perfStats.maxFps = Math.max(perfStats.maxFps, fps);
+      perfStats.samples.push(fps);
+    }
+    fpsBadge.textContent = `FPS: ${fps} (${frameMs.toFixed(1)} ms)`;
+    perfStats.framesSinceReport = 0;
+    perfStats.lastReportAt = nowPerf;
+  }
+
+  world.update(dt, elapsed, selfState.x, selfState.z);
+  extras.update(dt, elapsed);
+
+  if (!joined) {
+    const orbitAngle = elapsed * 0.14;
+    camera.position.set(Math.sin(orbitAngle) * 20, 9.5, 4 + Math.cos(orbitAngle) * 18);
+    camera.lookAt(0, 3.6, 1.5);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  // Camera keyboard rotate (Q / E)
+  if (keys.KeyQ) camYaw += dt * 1.8;
+  if (keys.BracketRight) camYaw -= dt * 1.8;
+
+  // Tandem passenger logic: follow the driver's bicycle rear rack!
+  if (selfState.riding_on) {
+    const driver = remotePlayers.get(selfState.riding_on);
+    if (!driver || !driver.bike) {
+      dismountTandem('เพื่อนจอดจักรยานแล้ว ลงจากเบาะซ้อนท้ายเรียบร้อย');
+    } else {
+      const dr = driver.avatar.group.rotation.y;
+      // Place passenger neatly on the rear rack (-0.68m behind driver)
+      selfState.x = driver.avatar.group.position.x - Math.sin(dr) * 0.68;
+      selfState.y = driver.avatar.group.position.y;
+      selfState.z = driver.avatar.group.position.z - Math.cos(dr) * 0.68;
+      selfState.rot = dr;
+      selfState.moving = driver.moving;
+    }
+  } else {
+    // Normal movement (walking or solo bicycling)
+    let inX = 0;
+    let inZ = 0;
+    if (keys.KeyW || keys.ArrowUp) inZ -= 1;
+    if (keys.KeyS || keys.ArrowDown) inZ += 1;
+    if (keys.KeyA || keys.ArrowLeft) inX -= 1;
+    if (keys.KeyD || keys.ArrowRight) inX += 1;
+    if (joy.active) { inX += joy.dx; inZ += joy.dy; }
+
+    const len = Math.hypot(inX, inZ);
+    if (selfState.seated && len > 0.12) {
+      selfState.seated = false;
+      selfAvatar.setSeated(false);
+    }
+    selfState.moving = len > 0.12;
+
+    if (selfState.moving) {
+      const nx = inX / Math.max(1, len);
+      const nz = inZ / Math.max(1, len);
+      const sinY = Math.sin(camYaw);
+      const cosY = Math.cos(camYaw);
+      const worldDx = nx * cosY + nz * sinY;
+      const worldDz = -nx * sinY + nz * cosY;
+
+      const sprint = keys.ShiftLeft || keys.ShiftRight;
+      const speed = selfState.bike ? (sprint ? 22.0 : 12.5) : (sprint ? 7.8 : 5.5);
+      const k = 1 - Math.exp(-dt * (selfState.bike ? 3.5 : 10));
+      vel.x += (worldDx * speed - vel.x) * k;
+      vel.z += (worldDz * speed - vel.z) * k;
+      const nextX = selfState.x + vel.x * dt;
+      const nextZ = selfState.z + vel.z * dt;
+
+      if (!isBlocked(nextX, selfState.z)) selfState.x = nextX;
+      if (!isBlocked(selfState.x, nextZ)) selfState.z = nextZ;
+
+      const targetRot = Math.atan2(worldDx, worldDz);
+      let diff = targetRot - selfState.rot;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      selfState.rot += diff * Math.min(1, dt * 12);
+    }
+
+    if (!selfState.moving && !selfState.seated && !selfState.riding_on) {
+      const drag = Math.exp(-dt * (selfState.bike ? 2.1 : 8.5));
+      vel.x *= drag; vel.z *= drag;
+      if (Math.hypot(vel.x, vel.z) < 0.04) { vel.x = 0; vel.z = 0; }
+      if (!isBlocked(selfState.x + vel.x * dt, selfState.z)) selfState.x += vel.x * dt; else vel.x = 0;
+      if (!isBlocked(selfState.x, selfState.z + vel.z * dt)) selfState.z += vel.z * dt; else vel.z = 0;
+    } else if (selfState.seated) { vel.x = 0; vel.z = 0; }
+
+    if (selfState.y > 0 || selfState.vy !== 0) {
+      selfState.vy -= 17.5 * dt;
+      selfState.y += selfState.vy * dt;
+      if (selfState.y <= 0) { selfState.y = 0; selfState.vy = 0; }
+    }
+  }
+
+  selfAvatar.group.position.set(selfState.x, selfState.y, selfState.z);
+  selfAvatar.group.rotation.y = selfState.rot;
+  const curSpeed = Math.hypot(vel.x, vel.z);
+  const forwardAccel = (curSpeed - (selfAvatar._prevSpeed ?? curSpeed)) / Math.max(dt, 0.016);
+  selfAvatar._prevSpeed = curSpeed;
+  selfAvatar.animate(dt, (selfState.moving || curSpeed > 0.35) && !selfState.riding_on, elapsed, forwardAccel);
+
+  // Environmental & bicycle SFX update
+  musicBox.updateEnvironment(
+    dt,
+    selfState.z,
+    selfState.moving,
+    selfState.bike || selfState.riding_on > 0,
+    keys.ShiftLeft || keys.ShiftRight ? 1.6 : 1.0
+  );
+
+  // Check Vendor Stall & Dining Table proximity for E / tap interaction
+  if (world.marketStalls && joined) {
+    let closestStall = null;
+    let bestStallD = 4.6;
+    for (const st of world.marketStalls) {
+      const d = Math.hypot(selfState.x - st.x, selfState.z - st.z);
+      if (d < bestStallD) {
+        bestStallD = d;
+        closestStall = { ...st, dist: d };
+      }
+    }
+    nearbyStall = closestStall;
+
+    let closestTable = null;
+    let bestTableD = 2.8;
+    if (world.diningTables) {
+      for (const tb of world.diningTables) {
+        const d = Math.hypot(selfState.x - tb.x, selfState.z - tb.z);
+        if (d < bestTableD) {
+          bestTableD = d;
+          closestTable = { ...tb, dist: d };
+        }
+      }
+    }
+    nearbyTable = closestTable;
+
+    if (interactPrompt) {
+      if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
+        interactPrompt.textContent = 'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง';
+        interactPrompt.classList.remove('hidden');
+      } else if (selfState.seated) {
+        interactPrompt.textContent = 'กำลังนั่งกินข้าว · กด [E] หรือเดินเพื่อลุกขึ้น';
+        interactPrompt.classList.remove('hidden');
+      } else if (nearbyTable && (!nearbyStall || nearbyTable.dist < nearbyStall.dist)) {
+        interactPrompt.textContent = `กด [E] นั่งกินข้าวที่${nearbyTable.label}`;
+        interactPrompt.classList.remove('hidden');
+      } else if (nearbyStall) {
+        interactPrompt.textContent = `กด [E] ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}`;
+        interactPrompt.classList.remove('hidden');
+      } else {
+        interactPrompt.classList.add('hidden');
+      }
+    }
+
+    if (closestStall && window.__lastMarketStallId !== closestStall.id) {
+      window.__lastMarketStallId = closestStall.id;
+      showToast(`${closestStall.name} — ${closestStall.story}`, 3600);
+    } else if (!closestStall && window.__lastMarketStallId) {
+      window.__lastMarketStallId = null;
+    }
+  }
+
+  // Check childhood memory collectibles
+  for (const item of world.animated.collectibles) {
+    if (item.collected) continue;
+    const d = Math.hypot(selfState.x - item.def.pos[0], selfState.z - item.def.pos[2]);
+    if (d < 1.6) {
+      item.collected = true;
+      item.group.visible = false;
+      collectedIds.add(item.def.id);
+      selfState.collected = collectedIds.size;
+      musicBox.playCollectChime();
+      renderNotebook();
+      showToast(`เก็บความทรงจำได้แล้ว: ${item.def.name} (${collectedIds.size}/${MEMORY_ITEMS_DEF.length})`);
+      net.sendState(selfState, true);
+    }
+  }
+
+  // Update zone, distance to Robinson, & quest progress
+  const zone = world.getZoneName(selfState.x, selfState.z);
+  if (zone !== lastZone) {
+    lastZone = zone;
+    locationLabel.textContent = zone;
+  }
+  const distRob = world.getDistanceToRobinson(selfState.z);
+  robinsonDistEl.textContent = distRob <= 15 ? 'ถึงโรบินสัน ราชบุรีแล้ว!' : `ถึงโรบินสัน: ${distRob.toLocaleString('th-TH')} ม.`;
+  checkQuestProgress();
+  updateQuestTracker();
+
+  // Broadcast state to open Rust server
+  net.sendState(selfState, false);
+
+  // Interpolate remote players & detect nearby bicycle driver for tandem prompt
+  nearbyBikeDriver = null;
+  let nearestDriverDist = 3.8;
+  for (const [id, rp] of remotePlayers) {
+    if (rp.riding_on && rp.riding_on === net.playerId && selfState.bike) {
+      // Remote friend is sitting on OUR bicycle rear rack!
+      rp.avatar.group.position.set(
+        selfState.x - Math.sin(selfState.rot) * 0.68,
+        selfState.y,
+        selfState.z - Math.cos(selfState.rot) * 0.68
+      );
+      rp.avatar.group.rotation.y = selfState.rot;
+      rp.avatar.animate(dt, selfState.moving, elapsed);
+      continue;
+    }
+
+    rp.avatar.group.position.x += (rp.targetX - rp.avatar.group.position.x) * Math.min(1, dt * 12);
+    rp.avatar.group.position.y += (rp.targetY - rp.avatar.group.position.y) * Math.min(1, dt * 12);
+    rp.avatar.group.position.z += (rp.targetZ - rp.avatar.group.position.z) * Math.min(1, dt * 12);
+
+    let rDiff = rp.targetRot - rp.avatar.group.rotation.y;
+    while (rDiff > Math.PI) rDiff -= Math.PI * 2;
+    while (rDiff < -Math.PI) rDiff += Math.PI * 2;
+    rp.avatar.group.rotation.y += rDiff * Math.min(1, dt * 12);
+    rp.avatar.animate(dt, rp.moving, elapsed);
+
+    if (rp.bike && !selfState.riding_on) {
+      const dist = Math.hypot(selfState.x - rp.avatar.group.position.x, selfState.z - rp.avatar.group.position.z);
+      if (dist < nearestDriverDist) {
+        nearestDriverDist = dist;
+        nearbyBikeDriver = { id, name: rp.name, rp };
+      }
+    }
+  }
+
+  // Update Tandem Prompt & Mobile Button highlight
+  if (selfState.riding_on) {
+    const dr = remotePlayers.get(selfState.riding_on);
+    tandemPrompt.textContent = `กำลังนั่งซ้อนท้าย ${dr ? dr.name : 'เพื่อน'} · กด F หรือ Space เพื่อลง`;
+    tandemPrompt.classList.remove('hidden');
+    touchTandem.classList.add('highlight');
+    touchTandem.textContent = 'ลงรถ';
+  } else if (nearbyBikeDriver) {
+    tandemPrompt.textContent = `กด F หรือแตะ "ซ้อนท้าย" เพื่อนั่งซ้อนท้าย ${nearbyBikeDriver.name}`;
+    tandemPrompt.classList.remove('hidden');
+    touchTandem.classList.add('highlight');
+    touchTandem.textContent = 'ซ้อนท้าย';
+  } else {
+    tandemPrompt.classList.add('hidden');
+    touchTandem.classList.remove('highlight');
+    touchTandem.textContent = 'ซ้อนท้าย';
+  }
+
+  // Smooth third-person follow camera
+  const camX = selfState.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist;
+  const camY = selfState.y + 1.9 + Math.sin(camPitch) * camDist;
+  const camZ = selfState.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist;
+  camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
+  camera.lookAt(selfState.x, selfState.y + 1.45, selfState.z);
+
+  renderer.render(scene, camera);
+}
+
+tick();

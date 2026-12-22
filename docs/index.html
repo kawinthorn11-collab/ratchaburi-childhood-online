@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>วันวานริมแม่กลอง · ราชบุรี 1:1 ถึงโรบินสัน</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas" aria-label="ฉากเกมเมืองราชบุรี 3D สเกล 1:1"></canvas>
+
+    <!-- Landscape-Only Lock Overlay (shown automatically on portrait screens) -->
+    <div id="portrait-lock" class="portrait-lock" role="alertdialog" aria-modal="true" aria-label="กรุณาหมุนหน้าจอเป็นแนวนอน">
+      <div class="wood-box portrait-card">
+        <div class="rotate-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="52" height="52">
+            <rect x="14" y="6" width="20" height="34" rx="3" fill="#fbf2db" stroke="#4c2d17" stroke-width="3"/>
+            <circle cx="24" cy="35" r="2" fill="#4c2d17"/>
+            <path d="M38 18a14 14 0 0 1 2 16m0 0l-5-2m5 2l2-5" fill="none" stroke="#b97218" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>กรุณาหมุนหน้าจอเป็นแนวนอน</h2>
+        <p>เกมเมืองราชบุรีสเกล 1:1 ออกแบบให้เล่นแบบแนวนอน (Landscape) เท่านั้น เพื่อให้เห็นถนน แลนด์มาร์ก และปุ่มบังคับครบถ้วน</p>
+        <button id="btn-lock-landscape" class="classic-btn large">เปิดเต็มจอและล็อกแนวนอน</button>
+      </div>
+    </div>
+
+    <!-- Classic HUD (visible once joined) -->
+    <header id="hud-top" class="hud-hidden">
+      <div class="hud-left-stack">
+        <div class="wood-plaque location-plaque">
+          <div class="plaque-title" id="location-label">หอนาฬิการาชบุรี · จุดเริ่มต้น (0 ม.)</div>
+          <div class="plaque-meta">
+            <span class="meta-chip" id="online-badge">ออนไลน์: 1 คน (เซิร์ฟเวอร์รวม)</span>
+            <span class="meta-sep">•</span>
+            <span class="meta-chip" id="robinson-dist">ถึงโรบินสัน: 1,200 ม.</span>
+          </div>
+          <div class="plaque-submeta">
+            <span id="memory-badge">ความทรงจำ: 0/6</span>
+            <span class="meta-sep">•</span>
+            <span id="fps-badge">FPS: -- (-- ms)</span>
+          </div>
+        </div>
+
+        <!-- Active Quest Mini-Tracker -->
+        <div id="quest-tracker" class="wood-plaque quest-tracker hidden">
+          <div class="quest-tracker-head">
+            <span class="quest-tag">เควสปัจจุบัน</span>
+            <span id="quest-tracker-title">ยังไม่ได้รับเควส</span>
+          </div>
+          <div id="quest-tracker-desc" class="quest-tracker-desc">เปิดกระดานเควสเพื่อรับภารกิจในเมืองราชบุรี</div>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button id="btn-time" class="classic-icon-btn wide-btn" title="เปลี่ยนเวลา เช้า / เย็น / ค่ำเปิดไฟ (T)" aria-label="เปลี่ยนเวลาในเกม">เวลา <span class="quest-pill" id="time-pill">เช้า</span></button>
+        <button id="btn-quests" class="classic-icon-btn wide-btn" title="กระดานเควสเมืองราชบุรี" aria-label="เปิดกระดานเควส">
+          <span>เควส</span>
+          <span class="quest-count-pill" id="quest-done-pill">0/3</span>
+        </button>
+        <button id="btn-music" class="classic-icon-btn" title="เพลงกล่องดนตรีและเสียงบรรยากาศ" aria-label="ตั้งค่าเพลงและเสียง">
+          <svg viewBox="0 0 16 16" class="px-icon" aria-hidden="true">
+            <path d="M6 3h7v2H8v6a2.5 2.5 0 1 1-2-2.45V3zm5 2h2v5a2.5 2.5 0 1 1-2-2.45V5z" fill="currentColor"/>
+          </svg>
+        </button>
+        <div id="volume-popover" class="wood-box volume-popover hidden">
+          <div class="pop-row">
+            <strong id="track-name-label">เพลง: ลมเย็นริมแม่กลอง</strong>
+          </div>
+          <div class="pop-row">
+            <button id="btn-toggle-music" class="classic-btn small">พักเพลง</button>
+            <button id="btn-next-track" class="classic-btn small">เพลงถัดไป</button>
+          </div>
+          <div class="pop-row">
+            <label for="volume-slider">เสียงเพลง</label>
+            <input id="volume-slider" type="range" min="0" max="100" value="48" />
+            <span id="volume-value">48%</span>
+          </div>
+          <label class="classic-check small-check">
+            <input id="ambience-check" type="checkbox" checked />
+            <span>เสียงบรรยากาศเมืองและจักรยาน</span>
+          </label>
+        </div>
+        <button id="btn-notebook" class="classic-icon-btn" title="สมุดความทรงจำ 2010-2020" aria-label="เปิดสมุดความทรงจำ">
+          <svg viewBox="0 0 16 16" class="px-icon" aria-hidden="true">
+            <path d="M3 2h9v12H3V2zm2 2v8h5V4H5zm1 1h3v1H6V5zm0 2h3v1H6V7z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button id="btn-conn" class="classic-icon-btn" title="สถานะเซิร์ฟเวอร์รวม Rust" aria-label="ดูสถานะการเชื่อมต่อ">
+          <span class="conn-dot" id="conn-dot"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Toast banner & Tandem Bicycle Prompt -->
+    <div id="toast-banner" class="wood-box toast-banner hidden" role="status" aria-live="polite"></div>
+    <div id="tandem-prompt" class="wood-box tandem-prompt hidden" role="status"></div>
+    <button id="interact-prompt" class="wood-box tandem-prompt interact-prompt hidden" type="button"></button>
+
+    <!-- Desktop Bottom Bar: Emotes + Quick Chat + Classic Hints -->
+    <footer id="hud-bottom" class="hud-hidden">
+      <div class="emote-dock wood-box">
+        <button class="emote-btn" data-emote="สวัสดี!" title="โบกมือทักทาย (1)">ทักทาย</button>
+        <button class="emote-btn" data-emote="ซ้อนท้ายมั้ย?" title="ชวนซ้อนท้ายจักรยาน (2)">ชวนซ้อน</button>
+        <button class="emote-btn" data-emote="ไปโรบินสันกัน!" title="ชวนไปโรบินสัน (3)">ไปห้าง</button>
+        <button class="emote-btn" data-emote="ชิวมาก~" title="ชิวริมแม่กลอง (4)">ชิวมาก</button>
+        <button class="emote-btn" data-emote="กริ๊งๆ!" title="กดกระดิ่งจักรยาน (5)">กระดิ่ง</button>
+      </div>
+
+      <form id="chat-form" class="chat-form wood-box" autocomplete="off">
+        <input id="chat-input" type="text" maxlength="44" placeholder="พิมพ์ทักเพื่อน..." />
+        <button type="submit" class="classic-btn small">ส่ง</button>
+      </form>
+
+      <div class="key-hints wood-plaque">
+        <span><b>WASD</b> เดิน/ปั่น</span>
+        <span><b>Shift</b> ปั่นเร็ว</span>
+        <span><b>B</b> จักรยาน</span>
+        <span><b>F</b> ซ้อนท้าย</span>
+        <span><b>Space</b> กระโดด</span>
+      </div>
+    </footer>
+
+    <!-- Mobile Landscape Touch Controls -->
+    <div id="mobile-controls" class="mobile-controls hud-hidden">
+      <div id="joystick-zone" class="joystick-zone" aria-label="ปุ่มบังคับทิศทาง">
+        <div class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <div class="touch-buttons">
+        <button id="touch-tandem" class="touch-btn secondary" aria-label="ซ้อนท้ายเพื่อน">ซ้อนท้าย</button>
+        <button id="touch-bike" class="touch-btn secondary" aria-label="ปั่นจักรยาน">จักรยาน</button>
+        <button id="touch-emote" class="touch-btn secondary" aria-label="ทักทายเพื่อน">ทักทาย</button>
+        <button id="touch-jump" class="touch-btn primary" aria-label="กระโดด">กระโดด</button>
+      </div>
+    </div>
+
+    <!-- Classic Title / Join Postcard Overlay -->
+    <div id="title-overlay" class="overlay-backdrop">
+      <div class="postcard-window wood-box">
+        <div class="postcard-header">
+          <div class="stamp-tag">สเกล 1:1 · หอนาฬิกา → โรบินสัน ราชบุรี (1.2 กม.)</div>
+          <h1>วันวานริมแม่กลอง</h1>
+          <p class="subtitle">เซิร์ฟเวอร์รวมออนไลน์ · ปั่นจักรยานซ้อนท้ายกับเพื่อนได้ทันที</p>
+        </div>
+
+        <div class="postcard-body">
+          <div class="postcard-grid">
+            <div>
+              <label class="field-label" for="nickname-input">ชื่อเล่นของคุณ</label>
+              <input id="nickname-input" class="classic-input" type="text" maxlength="16" placeholder="เช่น น้องปั้น, มะลิ, เจเจ" />
+            </div>
+            <div>
+              <div class="field-label">สีเสื้อ</div>
+              <div class="shirt-picker" id="shirt-picker" role="radiogroup" aria-label="เลือกสีเสื้อ">
+                <button type="button" class="shirt-swatch selected" data-shirt="#f6f1e3" style="--sw:#f6f1e3" title="เสื้อนักเรียนขาว"></button>
+                <button type="button" class="shirt-swatch" data-shirt="#7dc2e8" style="--sw:#7dc2e8" title="เสื้อฟ้าสดใส"></button>
+                <button type="button" class="shirt-swatch" data-shirt="#f4c45d" style="--sw:#f4c45d" title="เสื้อเหลืองมัสตาร์ด"></button>
+                <button type="button" class="shirt-swatch" data-shirt="#ef8b8b" style="--sw:#ef8b8b" title="เสื้อชมพูอมส้ม"></button>
+                <button type="button" class="shirt-swatch" data-shirt="#89c98f" style="--sw:#89c98f" title="เสื้อเขียวมิ้นต์"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="option-row">
+            <label class="classic-check">
+              <input id="music-start-check" type="checkbox" checked />
+              <span>เปิดเพลงกล่องดนตรีวน 3 เพลง + เสียงบรรยากาศเมือง</span>
+            </label>
+          </div>
+
+          <button id="btn-enter" class="classic-btn large">เข้าสู่เซิร์ฟเวอร์รวมเมืองราชบุรี</button>
+          <p class="postcard-footnote">ไม่ต้องสร้างห้องหรือใส่รหัส · เจอผู้เล่นอื่นทันทีในเมืองเดียวกัน</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quest Board Modal -->
+    <div id="quest-modal" class="overlay-backdrop hidden">
+      <div class="notebook-window wood-box">
+        <div class="modal-top">
+          <h2>กระดานเควสเมืองราชบุรี (1:1)</h2>
+          <button id="btn-close-quest" class="classic-btn small">ปิด</button>
+        </div>
+        <p class="modal-desc">กดรับเควสแล้วออกเดินหรือปั่นจักรยานไปตามเส้นทางจริง ถนนศรีสุริยวงศ์ จนถึงโรบินสัน ราชบุรี</p>
+        <ul id="quest-list" class="memory-list"></ul>
+      </div>
+    </div>
+
+    <!-- Childhood Memory Notebook Modal -->
+    <div id="notebook-modal" class="overlay-backdrop hidden">
+      <div class="notebook-window wood-box">
+        <div class="modal-top">
+          <h2>สมุดความทรงจำ 2010–2020</h2>
+          <button id="btn-close-notebook" class="classic-btn small">ปิด</button>
+        </div>
+        <p class="modal-desc">ของเล่นวัยเด็ก 6 ชิ้นที่ซ่อนอยู่ตามจุดสำคัญตั้งแต่หอนาฬิการาชบุรีจนถึงโรบินสัน ราชบุรี</p>
+        <ul id="memory-list" class="memory-list"></ul>
+      </div>
+    </div>
+
+    <!-- Connection Info Modal -->
+    <div id="conn-modal" class="overlay-backdrop hidden">
+      <div class="notebook-window wood-box">
+        <div class="modal-top">
+          <h2>เซิร์ฟเวอร์รวมออนไลน์ (Rust)</h2>
+          <button id="btn-close-conn" class="classic-btn small">ปิด</button>
+        </div>
+        <p class="modal-desc" id="conn-status-text">กำลังตรวจสอบการเชื่อมต่อ...</p>
+        <label class="field-label" for="ws-url-input">ที่อยู่เซิร์ฟเวอร์ Rust WebSocket (สำหรับเชื่อมต่อจาก GitHub Pages)</label>
+        <div class="ws-row">
+          <input id="ws-url-input" class="classic-input" type="text" placeholder="wss://your-rust-server.example/ws" />
+          <button id="btn-connect-ws" class="classic-btn small">เชื่อมต่อ</button>
+        </div>
+        <p class="modal-tip">ทุกคนเข้าสู่เซิร์ฟเวอร์รวมเดียวกันอัตโนมัติโดยไม่ต้องสร้างห้อง หากเปิดบน GitHub Pages โดยไม่มีเซิร์ฟเวอร์ Rust ภายนอก จะสลับเป็นโหมดซิงก์หลายแท็บในเครื่องอัตโนมัติ</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

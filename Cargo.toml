@@ -1,0 +1,9 @@
+[package]
+name = "ratchaburi-childhood-online"
+version = "0.1.0"
+edition = "2021"
+description = "Open-world 3D-pixel multiplayer childhood nostalgia game set in Mueang Ratchaburi (2010-2020), powered by a zero-dependency Rust WebSocket server."
+
+[profile.release]
+opt-level = 3
+lto = true
