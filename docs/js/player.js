@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { heldDish } from './menus.js';
+import { mealProp } from './meal-prop.js';
 
 function drawLabel(ctx, w, h, text, isBubble) {
   ctx.clearRect(0, 0, w, h);
@@ -205,6 +207,13 @@ export class PixelCharacter {
     this.heldGroup = new THREE.Group();
     this.heldGroup.position.set(0, -0.44, 0.14);
     this.rightArm.add(this.heldGroup);
+    this.mealGroup = new THREE.Group();
+    this.group.add(this.mealGroup);
+    this.mealGroup.visible = false;
+    this.utensil = new THREE.Mesh(new THREE.BoxGeometry(.018,.10,.025), new THREE.MeshStandardMaterial({color:0xa9a3a0,roughness:.3,metalness:.5}));
+    this.utensil.position.set(0,-.46,.12); this.utensil.rotation.z=.24; this.utensil.visible=false;
+    this.rightArm.add(this.utensil);
+    this.dining = null;
     this.rig.add(this.rightArm);
 
     // Smooth legs + shoes
@@ -345,6 +354,7 @@ export class PixelCharacter {
 
   setSeated(enabled) {
     this.seatedMode = !!enabled;
+    this.updateDiningVisibility();
     if (this.seatedMode) {
       this.bikeMode = false;
       this.bikeGroup.visible = false;
@@ -352,82 +362,41 @@ export class PixelCharacter {
     }
   }
 
+  updateDiningVisibility() {
+    const eating = this.seatedMode && !!heldDish(this.heldItem);
+    this.mealGroup.visible = eating;
+    this.heldGroup.visible = !eating;
+    this.utensil.visible = eating;
+  }
+
+  setDiningTable(table) {
+    this.dining = table || null;
+  }
+
   setHeldItem(itemType) {
     const next = itemType || '';
     if (this.heldItem === next) return;
     this.heldItem = next;
-    if (next === 'fishbucket') queueMicrotask(() => {
+    this.mealGroup.clear();
+    this.updateDiningVisibility();
+    this.heldGroup.clear();
+    if (!next) return;
+    if (next === 'fishbucket') {
       const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.22, 14), new THREE.MeshStandardMaterial({ color: 0x8fd3f0, transparent: true, opacity: 0.6 }));
       const fish = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshStandardMaterial({ color: 0xf08a3c }));
       fish.scale.set(2, 0.8, 0.8);
       tub.position.y = fish.position.y = -0.1;
-      this.heldGroup.clear();
       this.heldGroup.add(tub, fish);
-    });
-    while (this.heldGroup.children.length > 0) {
-      this.heldGroup.remove(this.heldGroup.children[0]);
+      return;
     }
-    if (!next) return;
+    const selectedFood = heldDish(next);
+    if (selectedFood) {
+      this.heldGroup.add(mealProp(selectedFood, true));
+      this.mealGroup.add(mealProp(selectedFood, false));
+      return;
+    }
 
-    if (next === 'noodle') {
-      // White ceramic bowl + golden broth + scallions + chopsticks
-      const bowl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.09, 0.11, 12),
-        new THREE.MeshStandardMaterial({ color: 0xfcfaf2, roughness: 0.4 })
-      );
-      const broth = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.145, 0.145, 0.02, 12),
-        new THREE.MeshLambertMaterial({ color: 0xe6b55c })
-      );
-      broth.position.y = 0.04;
-      const green = new THREE.Mesh(
-        new THREE.SphereGeometry(0.032, 6, 6),
-        new THREE.MeshLambertMaterial({ color: 0x4ca64c })
-      );
-      green.position.set(0.04, 0.055, 0.02);
-      const chop1 = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.009, 0.009, 0.28, 6),
-        new THREE.MeshLambertMaterial({ color: 0x8f5b2e })
-      );
-      chop1.rotation.z = 0.85;
-      chop1.position.set(0.06, 0.09, 0);
-      this.heldGroup.add(bowl, broth, green, chop1);
-    } else if (next === 'drink') {
-      // Vintage Thai iced tea / Oliang cup with lid and straw
-      const cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.085, 0.065, 0.22, 10),
-        new THREE.MeshStandardMaterial({ color: 0xe87d28, roughness: 0.35 })
-      );
-      const lid = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09, 0.09, 0.02, 10),
-        new THREE.MeshLambertMaterial({ color: 0xf7f7f7 })
-      );
-      lid.position.y = 0.115;
-      const straw = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.011, 0.011, 0.16, 6),
-        new THREE.MeshLambertMaterial({ color: 0xe04848 })
-      );
-      straw.position.set(0.02, 0.17, 0);
-      straw.rotation.z = -0.18;
-      this.heldGroup.add(cup, lid, straw);
-    } else if (next === 'sweets') {
-      // Banana-leaf tray with golden Thai sweets (ฝอยทอง/ทองหยอด)
-      const tray = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.04, 0.18),
-        new THREE.MeshLambertMaterial({ color: 0x3f8f42 })
-      );
-      const sweet = new THREE.Mesh(
-        new THREE.ConeGeometry(0.075, 0.09, 8),
-        new THREE.MeshLambertMaterial({ color: 0xf5a623 })
-      );
-      sweet.position.set(-0.04, 0.055, 0);
-      const sweet2 = new THREE.Mesh(
-        new THREE.SphereGeometry(0.048, 8, 6),
-        new THREE.MeshLambertMaterial({ color: 0xffcf40 })
-      );
-      sweet2.position.set(0.05, 0.045, 0.02);
-      this.heldGroup.add(tray, sweet, sweet2);
-    } else if (next === 'jar') {
+    if (next === 'jar') {
       // Cute glazed mini Ratchaburi dragon jar
       const jar = new THREE.Mesh(
         new THREE.SphereGeometry(0.11, 10, 8),
@@ -440,37 +409,6 @@ export class PixelCharacter {
       );
       band.rotation.x = Math.PI / 2;
       this.heldGroup.add(jar, band);
-    } else if (next === 'skewer') {
-      // Meatball / Khanom Tokyo skewer
-      const stick = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.009, 0.009, 0.32, 6),
-        new THREE.MeshLambertMaterial({ color: 0xd9b37c })
-      );
-      stick.rotation.x = 0.35;
-      this.heldGroup.add(stick);
-      const ballMat = new THREE.MeshLambertMaterial({ color: 0xe0a268 });
-      for (let i = 0; i < 3; i++) {
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), ballMat);
-        b.position.set(0, 0.02 + i * 0.07, 0.01 + i * 0.025);
-        this.heldGroup.add(b);
-      }
-    } else if (next === 'shaved_ice') {
-      // Pink-red syrup shaved ice bowl
-      const cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.13, 0.08, 0.1, 10),
-        new THREE.MeshLambertMaterial({ color: 0xffffff })
-      );
-      const ice = new THREE.Mesh(
-        new THREE.ConeGeometry(0.125, 0.15, 10),
-        new THREE.MeshLambertMaterial({ color: 0xff6b8b })
-      );
-      ice.position.y = 0.11;
-      const milk = new THREE.Mesh(
-        new THREE.SphereGeometry(0.04, 8, 6),
-        new THREE.MeshLambertMaterial({ color: 0xfff8e7 })
-      );
-      milk.position.y = 0.17;
-      this.heldGroup.add(cup, ice, milk);
     } else {
       // Warm paper bag of Khanom Krok / fried banana / crispy rice cracker
       const bag = new THREE.Mesh(
@@ -505,7 +443,8 @@ export class PixelCharacter {
     this.leanV = (this.leanV || 0) + ((lean - this.rig.rotation.z) * 90 - (this.leanV || 0) * 13) * step;
     this.rig.rotation.z += this.leanV * step;
     // Forward/braking pitch inertia (spring-damped lean when accelerating or braking to a stop)
-    const targetPitch = this.seatedMode ? 0 : THREE.MathUtils.clamp(accel * (this.bikeMode ? 0.018 : 0.012), -0.16, 0.16);
+    const bite = this.mealGroup.visible ? Math.pow(Math.max(0, Math.cos(elapsed*1.9)),4) : 0;
+    const targetPitch = this.seatedMode ? bite*.12 : THREE.MathUtils.clamp(accel * (this.bikeMode ? 0.018 : 0.012), -0.16, 0.16);
     this.pitchV = (this.pitchV || 0) + ((targetPitch - this.rig.rotation.x) * 72 - (this.pitchV || 0) * 11) * step;
     this.rig.rotation.x += this.pitchV * step;
     const push = (moving ? Math.sin(this.walkPhase) * 2.2 : 0) - accel * 0.45;
@@ -517,7 +456,15 @@ export class PixelCharacter {
       this.leftLeg.rotation.x = -1.25;
       this.rightLeg.rotation.x = -1.25;
       this.leftArm.rotation.x = -0.42;
-      this.rightArm.rotation.x = this.heldItem ? -0.82 : -0.42;
+      if (this.mealGroup.visible) {
+        const table = this.dining;
+        const rot = this.group.rotation.y;
+        const dx = (table?.mealX ?? table?.x ?? (this.group.position.x+Math.sin(rot)*.63)) - this.group.position.x;
+        const dz = (table?.mealZ ?? table?.z ?? (this.group.position.z+Math.cos(rot)*.63)) - this.group.position.z;
+        this.mealGroup.position.set(Math.cos(rot)*dx-Math.sin(rot)*dz,
+          (table?.mealY ?? .82)-this.group.position.y, Math.sin(rot)*dx+Math.cos(rot)*dz);
+        this.rightArm.rotation.x = -0.83 - bite*.76;
+      } else this.rightArm.rotation.x = -0.42;
     } else if (this.passengerMode) {
       // Cute seated tandem passenger pose on the rear rack!
       this.rig.position.y = 0.32 + (moving ? Math.sin(elapsed * 14) * 0.025 : 0);

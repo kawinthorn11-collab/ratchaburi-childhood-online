@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { buildCityUpgrade } from './city-upgrade.js';
 
 function makeCanvasTexture(size, painter, repeatX = 1, repeatY = 1, widthOverride = null) {
   const canvas = document.createElement('canvas');
@@ -187,7 +188,7 @@ export const MEMORY_ITEMS_DEF = [
     name: 'หนังยางเป่ากบ / โดดยาง',
     place: 'หน้าตึกแถวตลาดโคยกี๊ (35 ม.)',
     desc: 'หนังยางวงร้อยยาวไว้โดดยางหน้าโรงเรียน หรือเป่ากบกินกอง',
-    pos: [10.5, 0.9, -35],
+    pos: [7.1, 0.9, -35],
     color: 0xf6c344,
   },
   {
@@ -269,6 +270,9 @@ export function buildRatchaburiWorld(scene, sunLight) {
   const marketStalls = [];
   const diningTables = [];
   const nightLights = [];
+  const lightPos = new THREE.Vector3();
+  let lastLightX = Infinity, lastLightZ = Infinity;
+  let refreshLights = true;
   const animated = {
     waterTex: null,
     waterReflections: [],
@@ -744,60 +748,35 @@ export function buildRatchaburiWorld(scene, sunLight) {
     shopPositions.push({ x: 17.5, z, rot: -Math.PI / 2, col: shopColors[(Math.abs(z) + 2) % shopColors.length], hScale: 0.96 + ((Math.abs(z) + 1) % 3) * 0.09 });
   }
 
-  const shopBodyInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(10.5, 9.2, 12.8),
-    new THREE.MeshStandardMaterial({
-      map: shophouseTex,
-      bumpMap: shophouseBump,
-      bumpScale: 0.14,
-      roughness: 0.82,
-      metalness: 0.05,
-    }),
-    shopPositions.length
-  );
-  const shopRoofInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(11.1, 0.72, 13.2),
-    new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.85 }),
-    shopPositions.length
-  );
-  const shopAwningInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(2.5, 0.16, 12.2),
-    new THREE.MeshLambertMaterial({ map: awningRedTex }),
-    shopPositions.length
-  );
-
+  const cityUpgrade = buildCityUpgrade(scene, { shopPositions });
+  colliders.push(...cityUpgrade.colliders);
   const tmpColor = new THREE.Color();
-  shopPositions.forEach((s, i) => {
-    const bh = 9.2 * s.hScale;
-    dummy.position.set(s.x, bh / 2, s.z);
-    dummy.rotation.set(0, s.rot, 0);
-    dummy.scale.set(1, s.hScale, 1);
-    dummy.updateMatrix();
-    shopBodyInst.setMatrixAt(i, dummy.matrix);
-    shopBodyInst.setColorAt(i, tmpColor.setHex(s.col));
 
-    dummy.position.set(s.x, bh + 0.32, s.z);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    shopRoofInst.setMatrixAt(i, dummy.matrix);
-
-    const awX = s.x < 0 ? s.x + 6.15 : s.x - 6.15;
-    dummy.position.set(awX, 3.15, s.z);
-    dummy.rotation.set(0, 0, s.x < 0 ? -0.25 : 0.25);
-    dummy.updateMatrix();
-    shopAwningInst.setMatrixAt(i, dummy.matrix);
+  // Parked vehicles at alternating curb pockets: three shared meshes per batch.
+  // Keep the central 12 m lane clear and expose each footprint to collision.
+  const carSpecs=[[-8.65,-77,0xb7b9bf],[8.65,-119,0x8c4241],[-8.65,-161,0x486f80],
+    [8.65,-305,0xc2ab70],[-8.65,-409,0xb4bcc7],[8.65,-655,0x507b67],
+    [-8.65,-773,0x926e55],[8.65,-1038,0x747a8c]];
+  const carBody=new THREE.InstancedMesh(new THREE.BoxGeometry(1.66,.63,3.42),
+    new THREE.MeshLambertMaterial({color:0xffffff}),carSpecs.length);
+  const carCabin=new THREE.InstancedMesh(new THREE.BoxGeometry(1.43,.58,1.75),
+    new THREE.MeshLambertMaterial({color:0x536b70}),carSpecs.length);
+  const carWheels=new THREE.InstancedMesh(new THREE.CylinderGeometry(.34,.34,.17,10),
+    new THREE.MeshLambertMaterial({color:0x28282a}),carSpecs.length*4);
+  let wi=0;
+  carSpecs.forEach(([x,z,color],i)=>{
+    dummy.position.set(x,.61,z);dummy.rotation.set(0,0,0);dummy.scale.set(1,1,1);dummy.updateMatrix();
+    carBody.setMatrixAt(i,dummy.matrix);carBody.setColorAt(i,tmpColor.setHex(color));
+    dummy.position.set(x,1.19,z+.05);dummy.updateMatrix();carCabin.setMatrixAt(i,dummy.matrix);
+    for(const dx of [-.76,.76])for(const dz of [-1.06,1.06]){
+      dummy.position.set(x+dx,.35,z+dz);dummy.rotation.set(0,0,Math.PI/2);dummy.updateMatrix();
+      carWheels.setMatrixAt(wi++,dummy.matrix);
+    }
+    colliders.push({minX:x-.85,maxX:x+.85,minZ:z-1.73,maxZ:z+1.73});
   });
-  shopBodyInst.instanceMatrix.needsUpdate = true;
-  if (shopBodyInst.instanceColor) shopBodyInst.instanceColor.needsUpdate = true;
-  shopRoofInst.instanceMatrix.needsUpdate = true;
-  shopAwningInst.instanceMatrix.needsUpdate = true;
-  shopBodyInst.castShadow = true;
-  shopBodyInst.receiveShadow = true;
-  shopRoofInst.castShadow = true;
-  shopRoofInst.receiveShadow = true;
-  shopAwningInst.castShadow = true;
-  shopAwningInst.receiveShadow = true;
-  scene.add(shopBodyInst, shopRoofInst, shopAwningInst);
+  for(const m of [carBody,carCabin,carWheels]) {m.instanceMatrix.needsUpdate=true;scene.add(m);}
+  carBody.receiveShadow=true; carBody.castShadow=true;
+  if(carBody.instanceColor) carBody.instanceColor.needsUpdate=true;
 
   // Tropical Sidewalk Trees (Instanced)
   const treeCoords = [];
@@ -851,6 +830,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     planterInst.setMatrixAt(i, dummy.matrix);
+    colliders.push({ minX: tx-.75, maxX: tx+.75, minZ: tz-.75, maxZ: tz+.75 });
 
     dummy.position.set(tx, 1.5 * sc, tz);
     dummy.rotation.set(0, i * 0.7, 0);
@@ -868,7 +848,8 @@ export function buildRatchaburiWorld(scene, sunLight) {
     for (const [ox, oy, oz, sx, sy, sz] of offsets) {
       dummy.position.set(tx + ox, oy, tz + oz);
       dummy.rotation.set(ox * 0.4, i + ox, oz * 0.4);
-      dummy.scale.set(sc * sx, sc * sy, sc * sz);
+      const slender = i%5===0 ? .72 : i%3===0 ? 1.22 : 1;
+      dummy.scale.set(sc * sx * slender, sc * sy / Math.sqrt(slender), sc * sz * (i%4===0?.8:1));
       dummy.updateMatrix();
       crownInst.setMatrixAt(crownIdx, dummy.matrix);
       crownInst.setColorAt(crownIdx, tmpColor.setHex(baseHex));
@@ -915,6 +896,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix);
+    colliders.push({ minX: px-.11, maxX: px+.11, minZ: pz-.11, maxZ: pz+.11 });
 
     dummy.position.set(px + dir * 0.55, 6.5, pz);
     dummy.updateMatrix();
@@ -926,7 +908,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
 
   // --- Chunked Real Landmarks along the 1,200m Route ---
   const chunkSnamYa = new THREE.Group();
-  buildSnamYaMarket(chunkSnamYa, -16, -240, awningRedTex, animated, nightLights);
+  buildSnamYaMarket(chunkSnamYa, -16, -240, awningRedTex, animated, nightLights, colliders, marketStalls, diningTables);
   buildRoadSign(chunkSnamYa, -8.5, -218, 'ตลาดสนามหญ้า · ถ.อัมรินทร์', 'อีก 960 ม. ถึงโรบินสัน ราชบุรี');
   scene.add(chunkSnamYa);
   chunks.push({ zCenter: -240, group: chunkSnamYa });
@@ -939,6 +921,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
 
   const chunkSeven = new THREE.Group();
   buildConvenienceStore(chunkSeven, 16.2, -900);
+  colliders.push({ minX: 11.25, maxX: 20.95, minZ: -906.1, maxZ: -893.9 });
   buildRoadSign(chunkSeven, -8.5, -882, 'ย่านชุมชนชาวดิน · ถ.ศรีสุริยวงศ์', 'อีก 300 ม. ถึงโรบินสัน ราชบุรี');
   scene.add(chunkSeven);
   chunks.push({ zCenter: -900, group: chunkSeven });
@@ -1005,8 +988,10 @@ export function buildRatchaburiWorld(scene, sunLight) {
     marketStalls,
     diningTables,
     animated,
+    cityUpgrade,
     registerNightLight(light, morning = 0, evening = 0.75, night = 1.65) {
       nightLights.push({ light, morning, evening, night });
+      refreshLights = true;
       light.intensity = this.currentTimeMode === 'night' ? night : this.currentTimeMode === 'evening' ? evening : morning;
     },
     createElderVendor(cfg) {
@@ -1087,6 +1072,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
       };
       const p = presets[mode] || presets.morning;
       this.currentTimeMode = presets[mode] ? mode : 'morning';
+      cityUpgrade.setTimeOfDay(this.currentTimeMode);
       skyDome.uniforms.uHorizon.value.setHex(p.horizon);
       skyDome.uniforms.uLower.value.setHex(p.lower);
       skyDome.uniforms.uMid.value.setHex(p.mid);
@@ -1104,6 +1090,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
       hemi.intensity = p.hemiIntensity;
       fillLight.intensity = this.currentTimeMode === 'night' ? 0.16 : this.currentTimeMode === 'evening' ? 0.28 : 0.36;
       fillLight.color.setHex(this.currentTimeMode === 'night' ? 0x4b6ba8 : this.currentTimeMode === 'evening' ? 0xffb38a : 0xa8cff5);
+      refreshLights = true;
       for (const nl of nightLights) {
         nl.light.intensity = nl[this.currentTimeMode] ?? 0.5;
       }
@@ -1140,6 +1127,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
       return 'หอนาฬิการาชบุรี · จุดเริ่มต้น (0 ม.)';
     },
     update(dt, elapsed, playerX, playerZ) {
+      cityUpgrade.update(playerX, playerZ);
       // Keep atmospheric sky dome centered on player
       skyDome.mesh.position.set(playerX, 0, playerZ);
       skyDome.uniforms.uTime.value = elapsed;
@@ -1150,6 +1138,16 @@ export function buildRatchaburiWorld(scene, sunLight) {
 
       for (const ch of chunks) {
         ch.group.visible = Math.abs(playerZ - ch.zCenter) < 320;
+      }
+      // Only lights close enough to affect the player and nearby view enter
+      // the material light list. Lantern meshes/halos remain visible at distance.
+      if (refreshLights || Math.hypot(playerX-lastLightX, playerZ-lastLightZ) > 7) {
+        for (const nl of nightLights) {
+          nl.light.getWorldPosition(lightPos);
+          const reach = (nl.light.distance || 40) + 28;
+          nl.light.visible = nl.light.intensity > 0 && Math.hypot(playerX-lightPos.x,playerZ-lightPos.z) <= reach;
+        }
+        lastLightX=playerX; lastLightZ=playerZ; refreshLights=false;
       }
 
       if (animated.waterTex) {
@@ -1430,7 +1428,7 @@ function buildRoadSign(parent, x, z, title, subtitle) {
   parent.add(g);
 }
 
-function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights) {
+function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights, colliders, marketStalls, diningTables) {
   const mg = new THREE.Group();
   mg.position.set(x, 0, z);
 
@@ -1465,6 +1463,7 @@ function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights) {
     post.position.set(7.6, 2.3, az);
     post.castShadow = true;
     mg.add(post);
+    colliders.push({ minX: x+7.39, maxX: x+7.81, minZ: z+az-.21, maxZ: z+az+.21 });
   }
   const archSign = new THREE.Mesh(
     new THREE.BoxGeometry(0.45, 1.55, 13.0),
@@ -1618,6 +1617,17 @@ function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights) {
       sg.add(stool);
     }
 
+    // World-space footprints follow the same offsets used for the meshes.
+    const sx = x - 1.2, sz = z + oz;
+    colliders.push({minX:sx-.34,maxX:sx+1.94,minZ:sz-2.14,maxZ:sz+2.14});
+    for (const [px,pz] of [[-2.5,-2.2],[2.5,-2.2],[-2.5,2.2],[2.5,2.2]]) {
+      colliders.push({minX:sx+px-.09,maxX:sx+px+.09,minZ:sz+pz-.09,maxZ:sz+pz+.09});
+    }
+    const tx=sx+4.5;
+    colliders.push({minX:tx-.575,maxX:tx+.575,minZ:sz-.575,maxZ:sz+.575});
+    const foodTypes={charsiu:'rice',padthai:'padthai',fruit:'fruit',ducknoodle:'noodle',soymilk:'soymilk'};
+    marketStalls.push({id:'snamya_'+info.kind,name:info.name,x:sx+2.75,z:sz,foodType:foodTypes[info.kind],foodLabel:info.name,story:'ของกินเก่าแก่ตลาดสนามหญ้า'});
+    diningTables.push({id:'snamya_table_'+info.kind,x:tx,z:sz,seatX:tx,seatZ:sz-.85,seatRot:0,mealX:tx,mealY:.79,mealZ:sz-.16,exitX:tx,exitZ:sz-1.45,label:'โต๊ะตลาดสนามหญ้า'});
     mg.add(sg);
   });
 
@@ -2686,7 +2696,10 @@ function buildRiversideHeritageMarket(scene, roofTex, awningTex, animated, colli
     }
 
     g.add(sg);
-    colliders.push({ minX: s.x - 2.4, maxX: s.x + 2.4, minZ: s.z - 1.5, maxZ: s.z + 1.5 });
+    colliders.push({ minX: s.x - 2.5, maxX: s.x + 2.5, minZ: s.z - 1.5, maxZ: s.z + 1.5 });
+    const potX = s.x + 2.55*Math.cos(s.rotY) + 1.25*Math.sin(s.rotY);
+    const potZ = s.z - 2.55*Math.sin(s.rotY) + 1.25*Math.cos(s.rotY);
+    colliders.push({minX:potX-.25,maxX:potX+.25,minZ:potZ-.25,maxZ:potZ+.25});
     const foodMap = {
       sweets: { foodType: 'sweets', foodLabel: 'ขนมไทยโบราณ' },
       jars: { foodType: 'jar', foodLabel: 'โอ่งมังกรจิ๋ว' },
@@ -2726,6 +2739,7 @@ function buildRiversideHeritageMarket(scene, roofTex, awningTex, animated, colli
       seatX: tx,
       seatZ: 16.5,
       seatRot: 0,
+      mealX: tx, mealY: .97, mealZ: 17.25, exitX: tx, exitZ: 15.7,
       label: 'โต๊ะไม้ริมน้ำแม่กลอง',
     });
   }
@@ -3280,7 +3294,11 @@ function buildFrontHouseElderlyShops(scene, awningRedTex, animated, colliders, m
       nightLights.push({ light: sl, morning: 0.15, evening: 1.5, night: 2.6 });
     }
     scene.add(g);
-    colliders.push({ minX: sp.x - 1.1, maxX: sp.x + 1.1, minZ: sp.z - 1.2, maxZ: sp.z + 1.2 });
+    // rotated cart, vendor and low props; canopy stays overhead.
+    const corners = [[-1.75,-.75],[-1.75,1.25],[1.25,-.75],[1.25,1.25]].map(([lx,lz])=>[
+      sp.x+lx*Math.cos(sp.rotY)+lz*Math.sin(sp.rotY),
+      sp.z-lx*Math.sin(sp.rotY)+lz*Math.cos(sp.rotY)]);
+    colliders.push({minX:Math.min(...corners.map(p=>p[0])),maxX:Math.max(...corners.map(p=>p[0])),minZ:Math.min(...corners.map(p=>p[1])),maxZ:Math.max(...corners.map(p=>p[1]))});
     const hFoodMap = {
       noodle_cart: { foodType: 'noodle', foodLabel: 'ก๋วยเตี๋ยวร้อน ๆ' },
       khanom_krok: { foodType: 'snack', foodLabel: 'ขนมครก/กล้วยทอด' },
@@ -3345,6 +3363,7 @@ function buildFrontHouseElderlyShops(scene, awningRedTex, animated, colliders, m
       seatX: sp.x,
       seatZ: dtz + 0.92,
       seatRot: Math.PI,
+      mealX: sp.x, mealY: .88, mealZ: dtz+.20, exitX: sp.x, exitZ: dtz+1.55,
       label: `โต๊ะนั่งกินข้างร้าน${sp.title.split(' ').pop()}`,
     });
   });

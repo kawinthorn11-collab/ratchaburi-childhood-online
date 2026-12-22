@@ -139,11 +139,67 @@ export function buildExtras(scene, world) {
   alleyFloor.receiveShadow = true;
   scene.add(alleyFloor);
 
-  const food = shop('x-food', 38, z, 'ครัวป้าแจ่ม ตามสั่ง', 0xc0563b, 'noodle', 'ข้าวกะเพราไข่ดาว', 'ผัดร้อน ๆ หอมใบกะเพรา', {
-    hairStyle: 'bun', glasses: true, holdsLadle: true, shirtColor: 0xf2b39b, apronColor: 0xfff5e0, lowerColor: 0x5c3e4c, greeting: 'กะเพราไข่ดาวร้อน ๆ จ้า~',
-  });
-  orb(food, 0x2a2c30, -0.9, 1.05, 0.6, 0.3).scale.y = 0.12;
-  for (let i = 0; i < 4; i++) orb(food, [0xf6f1e3, 0x4f8a3d][i % 2], 0.2 + i * 0.35, 1, 0.65, 0.15);
+  // Pan-fried rice shop: slab, three walls and a genuine doorway open to +z.
+  const foodX = 38;
+  const food = new THREE.Group();
+  const roomOccluders = [];
+  const inDiningRoom = (x,z0) => Math.abs(x-foodX)<2.65 && z0>z-3.1 && z0<z+2.16;
+  food.position.set(foodX, 0.1, z);
+  scene.add(food);
+  const solid = (color, x, y, dz, w, h, d) => {
+    const mesh=box(food, color, x, y, dz, w, h, d);
+    world.colliders.push({ minX: foodX+x-w/2, maxX: foodX+x+w/2, minZ: z+dz-d/2, maxZ: z+dz+d/2 });
+    return mesh;
+  };
+  box(food, 0xb08756, 0, -0.05, -.35, 5.35, .15, 5.1);
+  for (let iz=0; iz<7; iz++) for (let ix=0; ix<8; ix++) {
+    box(food, (ix+iz)%2 ? 0xb27b54 : 0xe0ad76, (ix-3.5)*.645,.031, (iz-3)*.70-.35, .636,.018,.69);
+  }
+  for (const sx of [-1,1]) {
+    roomOccluders.push(solid(0xd0a776, sx*2.62,1.53,-.38,.18,3.1,5.2));
+    roomOccluders.push(solid(0xb58159, sx*1.97,1.48,2.16,1.38,2.96,.16));
+    roomOccluders.push(box(food, 0x704133,sx*1.26,1.42,2.24,.12,2.84,.17));
+  }
+  solid(0xc79967,0,1.53,-2.95,5.34,3.10,.17);
+  roomOccluders.push(box(food,0x82382c,0,3.32,-.38,5.76,.22,5.58));
+  for (let j=0;j<7;j++) roomOccluders.push(box(food, j%2 ? 0xbe653e : 0xb6593b, 0,3.48,-2.75+j*.79,5.90,.13,.77));
+  roomOccluders.push(box(food,0x6d3e2b,0,2.96,2.21,5.46,.26,.18));
+  sign(food, 'ครัวป้าแจ่ม ตามสั่ง', '#7a2e22');
+  food.children.at(-1).position.set(0,3.01,2.36);
+  roomOccluders.push(food.children.at(-1));
+  for (const x of [-1.48,1.48]) {
+    const bulb=orb(food,0xffc567,x,2.48,.55,.11); bulb.material=new THREE.MeshBasicMaterial({color:0xffd986});
+    const halo=makeWarmHalo(0xffcc77,.85); halo.position.copy(bulb.position); food.add(halo);
+    const light=new THREE.PointLight(0xffbe77,.68,5.4,1.8); light.position.copy(bulb.position); food.add(light);
+    world.registerNightLight?.(light,.25,.80,1.45);
+  }
+  solid(0x865038,1.58,.47,-.87,1.33,.92,1.18);
+  box(food,0xbf8351,1.58,.99,-.87,1.45,.12,1.28);
+  orb(food,0x343036,1.57,1.10,-.99,.27).scale.y=.13;
+  orb(food,0x3b8350,1.93,1.08,-.61,.10);
+  if (world.createElderVendor) {
+    const vendor=world.createElderVendor({ hairStyle:'bun', glasses:true, holdsLadle:true, shirtColor:0xf2b39b,
+      apronColor:0xfff5e0, lowerColor:0x5c3e4c, greeting:'กะเพราไข่ดาวร้อน ๆ จ้า~', phase:foodX*.4 });
+    vendor.root.position.set(1.65,0,-1.90); food.add(vendor.root);
+  }
+  world.marketStalls.push({id:'x-food',name:'ครัวป้าแจ่ม ตามสั่ง',x:foodX+1.50,z:z+.20,reach:1.50,menuId:'restaurant',
+    story:'เดินเข้าร้าน เลือกอาหารร้อน ๆ แล้วนั่งที่โต๊ะไม้'});
+  const tableX=-1.49, tableZ=-.73;
+  solid(0x865038,tableX,.78,tableZ,1.22,.12,.84);
+  for (const dx of [-.48,.48]) for (const dz of [-.29,.29]) {
+    box(food,0x71432e,tableX+dx,.39,tableZ+dz,.095,.76,.10);
+  }
+  box(food,0x9d4639,tableX,.852,tableZ,.39,.025,.78);
+  for (const direction of [-1,1]) {
+    const seatZ=tableZ+direction*.77, seatRot=direction===1 ? Math.PI : 0;
+    solid(0x987052,tableX,.42,seatZ,.44,.085,.42);
+    for (const dx of [-.15,.15]) for (const dz of [-.14,.14]) {
+      box(food,0x845539,tableX+dx,.215,seatZ+dz,.066,.43,.067);
+    }
+    world.diningTables.push({id:'x-food-seat-'+direction,label:'ครัวป้าแจ่ม', x:foodX+tableX+1.27,z:z+seatZ,
+      seatX:foodX+tableX,seatZ:z+seatZ,seatRot,reach:.95,mealX:foodX+tableX,mealY:.95,
+      mealZ:z+tableZ+direction*.21,exitX:foodX+tableX+1.49,exitZ:z+seatZ});
+  }
 
   const cloth = shop('x-cloth', 45, z, 'ร้านผ้ายายศรี', 0x3f7f8f, 'bag', 'ถุงผ้าลายดอก', 'เสื้อคอกระเช้าและผ้าถุงหลากสี', {
     hairStyle: 'bob', glasses: true, holdsFan: true, shirtColor: 0x9cd4d9, apronColor: 0xfcf6e8, lowerColor: 0x3f546b, greeting: 'เสื้อคอกระเช้า ผ้าถุงสวย ๆ จ้า',
@@ -299,6 +355,7 @@ export function buildExtras(scene, world) {
   let frameCounter = 0;
 
   return {
+    inDiningRoom,
     releaseFish(x = PIER.x) {
       for (let i = 0; i < 6; i++) {
         const f = fish(i % 2 ? 0xf08a3c : 0x44505c); f.scale.setScalar(1.4); scene.add(f);
@@ -306,7 +363,11 @@ export function buildExtras(scene, world) {
         swimming.push({ f, t: 0, ring: 0, splashed: false, v: new THREE.Vector3((Math.random() - 0.5) * 2, 0.5 + Math.random(), 1.2 + Math.random()), turn: (Math.random() - 0.5) * 1.2 });
       }
     },
-    update(dt, t) {
+    update(dt, t, playerX, playerZ) {
+      const interior = inDiningRoom(playerX,playerZ);
+      // Local camera cutaway: preserve physical wall collisions while allowing
+      // players to see the seated avatar and meal inside the room.
+      for (const mesh of roomOccluders) mesh.visible = !interior;
       frameCounter++;
       for (const s of swingers) s.o.rotation.z = Math.sin(t * 1.7 + s.phase) * 0.07 + Math.sin(t * 3.1 + s.phase) * 0.025;
       // Natural 2-axis wind pendulum sway on all original Koikee Market lanterns!

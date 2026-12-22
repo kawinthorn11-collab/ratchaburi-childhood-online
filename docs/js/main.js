@@ -4,6 +4,8 @@ import { PixelCharacter } from './player.js';
 import { MusicBoxPlayer } from './musicbox.js';
 import { MultiplayerClient } from './net.js';
 import { buildExtras, inPier, PIER } from './extras.js';
+import { createCollisionWorld } from './collision.js';
+import { menuFor, heldDish, dishKey, diningSeat } from './menus.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
@@ -20,6 +22,11 @@ const fpsBadge = document.getElementById('fps-badge');
 const toastBanner = document.getElementById('toast-banner');
 const tandemPrompt = document.getElementById('tandem-prompt');
 const interactPrompt = document.getElementById('interact-prompt');
+const foodMenu = document.getElementById('food-menu');
+const foodMenuTitle = document.getElementById('food-menu-title');
+const foodMenuStory = document.getElementById('food-menu-story');
+const foodMenuItems = document.getElementById('food-menu-items');
+document.getElementById('food-menu-close').addEventListener('click', () => foodMenu.close());
 
 const nicknameInput = document.getElementById('nickname-input');
 const shirtPicker = document.getElementById('shirt-picker');
@@ -109,11 +116,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.25, 340);
 const sunLight = new THREE.DirectionalLight(0xfff4d6, 1.3);
 
+let renderScale = Math.min(window.devicePixelRatio || 1, 2.0);
+let slowReports = 0, fastReports = 0;
 function resizeRenderer() {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  // Cap DPR at 1.25 to keep GPU fillrate ultra-fast toward 120 FPS
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+  // Keep adaptive render resolution at or below the current display DPR (cap 2).
+  renderScale = Math.min(renderScale, Math.min(window.devicePixelRatio || 1, 2.0));
+  renderer.setPixelRatio(renderScale);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -124,6 +134,7 @@ window.addEventListener('resize', resizeRenderer);
 
 const world = buildRatchaburiWorld(scene, sunLight);
 const extras = buildExtras(scene, world);
+const collision = createCollisionWorld(world.colliders, (x,z)=>world.isInsidePlayableArea(x,z));
 const musicBox = new MusicBoxPlayer((trackName) => {
   trackNameLabel.textContent = `เพลง: ${trackName}`;
 });
@@ -136,6 +147,7 @@ const completedQuests = new Set();
 let activeQuestId = null;
 let nearbyBikeDriver = null; // { id, name, rp }
 let nearbyStall = null;
+let activeSeat = null;
 let nearbyTable = null;
 const vel = { x: 0, z: 0 };
 
@@ -249,6 +261,7 @@ function upsertRemotePlayer(p) {
   rp.avatar.setPassenger(rp.riding_on > 0);
   if (rp.avatar.heldItem === 'fishbucket' && !p.held && inPier(p.x, p.z)) extras.releaseFish(p.x);
   rp.avatar.setHeldItem(p.held || '');
+  rp.avatar.setDiningTable(p.seated ? diningSeat(world.diningTables,p.x,p.z) : null);
   rp.avatar.setSeated(!!p.seated);
 
   rp.targetX = typeof p.x === 'number' ? p.x : rp.targetX;
@@ -461,6 +474,7 @@ function toggleTandemAction() {
 }
 
 function toggleBike() {
+  if (selfState.seated) leaveSeat();
   if (selfState.riding_on) {
     dismountTandem();
   }
@@ -599,6 +613,7 @@ chatForm.addEventListener('submit', (e) => {
 
 // --- Keyboard Controls ---
 window.addEventListener('keydown', (e) => {
+  if (foodMenu.open) return;
   if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
     return;
   }
@@ -606,6 +621,7 @@ window.addEventListener('keydown', (e) => {
   if (!joined) return;
 
   if (e.code === 'Space') {
+    if (selfState.seated) leaveSeat();
     if (selfState.riding_on) dismountTandem();
     else if (selfState.y <= 0.02) selfState.vy = 6.6;
   } else if (e.code === 'KeyB') {
@@ -676,6 +692,7 @@ joystickZone.addEventListener('pointercancel', resetJoystick);
 
 touchJump.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (selfState.seated) leaveSeat();
   if (selfState.riding_on) dismountTandem();
   else if (selfState.y <= 0.02) selfState.vy = 6.6;
 });
@@ -689,8 +706,65 @@ touchEmote.addEventListener('pointerdown', (e) => {
 });
 
 
+function leaveSeat() {
+  if (!selfState.seated) return;
+  selfState.seated = false;
+  selfAvatar.setDiningTable(null);
+  selfAvatar.setSeated(false);
+  if (activeSeat && Number.isFinite(activeSeat.exitX) && Number.isFinite(activeSeat.exitZ)
+    && !isBlocked(activeSeat.exitX, activeSeat.exitZ)) {
+    selfState.x = activeSeat.exitX;
+    selfState.z = activeSeat.exitZ;
+    selfAvatar.group.position.set(selfState.x, selfState.y, selfState.z);
+  }
+  activeSeat = null;
+  net.sendState(selfState,true);
+}
+
+function openFoodMenu(stall, menu) {
+  foodMenuTitle.textContent = stall.name;
+  foodMenuStory.textContent = stall.story || '';
+  foodMenuItems.replaceChildren();
+  for (const item of menu) {
+    const row = document.createElement('li');
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    const detail = document.createElement('small');
+    name.textContent = item.label; detail.textContent = item.detail || '';
+    text.append(name,detail);
+    const buy = document.createElement('button');
+    buy.type = 'button'; buy.className = 'classic-btn small';
+    buy.textContent = Number.isFinite(item.price) ? `ซื้อ ฿${item.price}` : 'เลือก';
+    buy.setAttribute('aria-label',`ซื้อ ${item.label}`);
+    buy.addEventListener('click', () => {
+      selfState.held = dishKey(item);
+      selfAvatar.setHeldItem(selfState.held);
+      foodMenu.close();
+      musicBox.playCollectChime();
+      showToast(`รับ${item.label}แล้ว · ถือไปนั่งโต๊ะหรือเดินต่อได้เลย`,3000);
+      net.sendState(selfState,true);
+    });
+    row.append(text,buy); foodMenuItems.append(row);
+  }
+  if (selfState.riding_on) dismountTandem();
+  if (selfState.bike) { selfState.bike=false; selfAvatar.setBike(false); }
+  selfState.moving = false;
+  vel.x = 0; vel.z = 0;
+  for (const key of Object.keys(keys)) keys[key] = false;
+  joy.active = false; joy.dx = 0; joy.dy = 0;
+  joystickKnob.style.transform = '';
+  foodMenu.showModal();
+  foodMenuItems.querySelector('button')?.focus();
+}
+
+function tablePreferred(table, stall) {
+  // Only prefer dining when the table is genuinely in reach and nearby;
+  // don't let a carried meal steal interaction focus from the fish vendor.
+  return !!table && (!stall || table.dist < stall.dist + (heldDish(selfState.held) ? .35 : -.12));
+}
+
 function performInteract() {
-  if (!joined) return;
+  if (!joined || foodMenu.open) return;
   if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
     selfState.held = '';
     selfAvatar.setHeldItem('');
@@ -701,13 +775,11 @@ function performInteract() {
     return;
   }
   if (selfState.seated) {
-    selfState.seated = false;
-    selfAvatar.setSeated(false);
-    showToast('ลุกออกจากโต๊ะแล้ว เดินเที่ยวต่อได้เลย', 2200);
-    net.sendState(selfState, true);
+    leaveSeat();
+    showToast(heldDish(selfState.held) ? 'ถืออาหารไปเดินต่อได้เลย' : 'ลุกออกจากโต๊ะแล้ว',2200);
     return;
   }
-  if (nearbyTable && (!nearbyStall || nearbyTable.dist < nearbyStall.dist)) {
+  if (tablePreferred(nearbyTable, nearbyStall)) {
     if (selfState.riding_on) dismountTandem();
     if (selfState.bike) {
       selfState.bike = false;
@@ -715,18 +787,25 @@ function performInteract() {
     }
     selfState.x = nearbyTable.seatX;
     selfState.z = nearbyTable.seatZ;
-    selfState.y = 0;
+    selfState.y = 0; selfState.vy = 0;
+    vel.x = 0; vel.z = 0;
     selfState.rot = nearbyTable.seatRot;
     selfState.moving = false;
     selfState.seated = true;
+    activeSeat = nearbyTable;
+    selfAvatar.setDiningTable(activeSeat);
     selfAvatar.setSeated(true);
     selfAvatar.group.position.set(selfState.x, 0, selfState.z);
     selfAvatar.group.rotation.y = selfState.rot;
-    showToast(`นั่งพักกินข้าวที่${nearbyTable.label} (กด E หรือเดินเพื่อลุกขึ้น)`, 3400);
+    showToast(heldDish(selfState.held)
+      ? `วางอาหารบนโต๊ะที่${nearbyTable.label}แล้ว · กด E หรือเดินเพื่อลุก`
+      : `นั่งพักที่${nearbyTable.label} · กด E หรือเดินเพื่อลุก`,3400);
     net.sendState(selfState, true);
     return;
   }
   if (nearbyStall) {
+    const menu = menuFor(nearbyStall);
+    if (menu.length) { openFoodMenu(nearbyStall,menu); return; }
     selfState.held = nearbyStall.foodType || 'snack';
     selfAvatar.setHeldItem(selfState.held);
     musicBox.playCollectChime();
@@ -744,16 +823,14 @@ if (interactPrompt) {
 
 // Collision Check
 function isBlocked(nx, nz) {
-  const r = 0.45;
-  if (!world.isInsidePlayableArea(nx, nz)) {
-    return true;
-  }
-  for (const c of world.colliders) {
-    if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
-      return true;
-    }
-  }
-  return false;
+  return collision.isBlocked(nx,nz,selfState.bike ? .60 : .45);
+}
+
+function moveWithCollision(dx,dz) {
+  const result=collision.move(selfState.x,selfState.z,dx,dz,selfState.bike ? .60 : .45);
+  selfState.x=result.x; selfState.z=result.z;
+  if(result.blockedX) vel.x=0;
+  if(result.blockedZ) vel.z=0;
 }
 
 // Expose safe debug/telemetry handle for automated FPS & route verification
@@ -769,11 +846,13 @@ window.__GAME_DEBUG__ = {
     perf: {
       currentFps: perfStats.currentFps,
       avgFrameMs: Number(perfStats.avgFrameMs.toFixed(2)),
+      renderScale,
       minFps: perfStats.minFps === Infinity ? 0 : perfStats.minFps,
       maxFps: perfStats.maxFps,
       samples: perfStats.samples.slice(-20),
     },
   }),
+  collisionBlocked: (x,z,bike=false) => collision.isBlocked(x,z,bike ? .60 : .45),
   teleportTo: (x, z) => {
     selfState.x = x;
     selfState.z = z;
@@ -813,12 +892,24 @@ function tick() {
       perfStats.samples.push(fps);
     }
     fpsBadge.textContent = `FPS: ${fps} (${frameMs.toFixed(1)} ms)`;
+    // Use a sustained signal rather than reacting to one cold shader frame.
+    // Only WebGL resolution changes, never the UI or game simulation.
+    if (joined && !document.hidden) {
+      if (fps < 28) { slowReports++; fastReports=0; }
+      else if (fps >= 43) { fastReports++; slowReports=0; }
+      else { slowReports=0; fastReports=0; }
+      const maxScale=Math.min(window.devicePixelRatio||1,2);
+      const minScale=Math.min(maxScale,1);
+      const next=slowReports>=4 ? Math.max(minScale,renderScale-.25) :
+        fastReports>=20 ? Math.min(maxScale,renderScale+.25) : renderScale;
+      if(next !== renderScale) { renderScale=next; slowReports=fastReports=0; resizeRenderer(); }
+    }
     perfStats.framesSinceReport = 0;
     perfStats.lastReportAt = nowPerf;
   }
 
   world.update(dt, elapsed, selfState.x, selfState.z);
-  extras.update(dt, elapsed);
+  extras.update(dt, elapsed, selfState.x, selfState.z);
 
   if (!joined) {
     const orbitAngle = elapsed * 0.14;
@@ -855,12 +946,10 @@ function tick() {
     if (keys.KeyA || keys.ArrowLeft) inX -= 1;
     if (keys.KeyD || keys.ArrowRight) inX += 1;
     if (joy.active) { inX += joy.dx; inZ += joy.dy; }
+    if (foodMenu.open) { inX = 0; inZ = 0; }
 
     const len = Math.hypot(inX, inZ);
-    if (selfState.seated && len > 0.12) {
-      selfState.seated = false;
-      selfAvatar.setSeated(false);
-    }
+    if (selfState.seated && len > 0.12) leaveSeat();
     selfState.moving = len > 0.12;
 
     if (selfState.moving) {
@@ -876,11 +965,7 @@ function tick() {
       const k = 1 - Math.exp(-dt * (selfState.bike ? 3.5 : 10));
       vel.x += (worldDx * speed - vel.x) * k;
       vel.z += (worldDz * speed - vel.z) * k;
-      const nextX = selfState.x + vel.x * dt;
-      const nextZ = selfState.z + vel.z * dt;
-
-      if (!isBlocked(nextX, selfState.z)) selfState.x = nextX;
-      if (!isBlocked(selfState.x, nextZ)) selfState.z = nextZ;
+      moveWithCollision(vel.x*dt,vel.z*dt);
 
       const targetRot = Math.atan2(worldDx, worldDz);
       let diff = targetRot - selfState.rot;
@@ -893,8 +978,7 @@ function tick() {
       const drag = Math.exp(-dt * (selfState.bike ? 2.1 : 8.5));
       vel.x *= drag; vel.z *= drag;
       if (Math.hypot(vel.x, vel.z) < 0.04) { vel.x = 0; vel.z = 0; }
-      if (!isBlocked(selfState.x + vel.x * dt, selfState.z)) selfState.x += vel.x * dt; else vel.x = 0;
-      if (!isBlocked(selfState.x, selfState.z + vel.z * dt)) selfState.z += vel.z * dt; else vel.z = 0;
+      moveWithCollision(vel.x*dt,vel.z*dt);
     } else if (selfState.seated) { vel.x = 0; vel.z = 0; }
 
     if (selfState.y > 0 || selfState.vy !== 0) {
@@ -926,7 +1010,7 @@ function tick() {
     let bestStallD = 4.6;
     for (const st of world.marketStalls) {
       const d = Math.hypot(selfState.x - st.x, selfState.z - st.z);
-      if (d < bestStallD) {
+      if (d < bestStallD && d < (st.reach ?? 4.6)) {
         bestStallD = d;
         closestStall = { ...st, dist: d };
       }
@@ -938,7 +1022,9 @@ function tick() {
     if (world.diningTables) {
       for (const tb of world.diningTables) {
         const d = Math.hypot(selfState.x - tb.x, selfState.z - tb.z);
-        if (d < bestTableD) {
+        const occupied = [...remotePlayers.values()].some(rp => rp.avatar.seatedMode
+          && Math.hypot(rp.targetX-tb.seatX,rp.targetZ-tb.seatZ)<.30);
+        if (!occupied && d < bestTableD && d < (tb.reach ?? 2.8)) {
           bestTableD = d;
           closestTable = { ...tb, dist: d };
         }
@@ -947,17 +1033,23 @@ function tick() {
     nearbyTable = closestTable;
 
     if (interactPrompt) {
-      if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
+      if (foodMenu.open) {
+        interactPrompt.classList.add('hidden');
+      } else if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
         interactPrompt.textContent = 'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง';
         interactPrompt.classList.remove('hidden');
       } else if (selfState.seated) {
-        interactPrompt.textContent = 'กำลังนั่งกินข้าว · กด [E] หรือเดินเพื่อลุกขึ้น';
+        interactPrompt.textContent = heldDish(selfState.held)
+          ? 'กำลังกินอาหาร · กด [E] หรือเดินเพื่อลุก'
+          : 'กำลังนั่งพัก · กด [E] หรือเดินเพื่อลุก';
         interactPrompt.classList.remove('hidden');
-      } else if (nearbyTable && (!nearbyStall || nearbyTable.dist < nearbyStall.dist)) {
-        interactPrompt.textContent = `กด [E] นั่งกินข้าวที่${nearbyTable.label}`;
+      } else if (tablePreferred(nearbyTable, nearbyStall)) {
+        interactPrompt.textContent = `กด [E] ${heldDish(selfState.held) ? 'นั่งกินอาหาร' : 'นั่งพัก'}ที่${nearbyTable.label}`;
         interactPrompt.classList.remove('hidden');
       } else if (nearbyStall) {
-        interactPrompt.textContent = `กด [E] ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}`;
+        interactPrompt.textContent = menuFor(nearbyStall).length
+          ? `กด [E] เปิดเมนู ${nearbyStall.name}`
+          : `กด [E] ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}`;
         interactPrompt.classList.remove('hidden');
       } else {
         interactPrompt.classList.add('hidden');
@@ -1056,9 +1148,10 @@ function tick() {
   }
 
   // Smooth third-person follow camera
-  const camX = selfState.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist;
-  const camY = selfState.y + 1.9 + Math.sin(camPitch) * camDist;
-  const camZ = selfState.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist;
+  const followDistance = extras.inDiningRoom(selfState.x,selfState.z) ? Math.min(camDist,4.6) : camDist;
+  const camX = selfState.x + Math.sin(camYaw) * Math.cos(camPitch) * followDistance;
+  const camY = selfState.y + 1.9 + Math.sin(camPitch) * followDistance;
+  const camZ = selfState.z + Math.cos(camYaw) * Math.cos(camPitch) * followDistance;
   camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
   camera.lookAt(selfState.x, selfState.y + 1.45, selfState.z);
 

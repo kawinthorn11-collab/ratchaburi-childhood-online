@@ -736,3 +736,24 @@ body.is-portrait .portrait-lock {
   background: #ffebc0;
   transform: translateX(-50%) scale(1.03);
 }
+
+/* Small chalkboard menu for market stalls and the walk-in restaurant. */
+.food-menu {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 20px);
+  overflow: auto; overscroll-behavior: contain;
+  color: #3c2c23; background: #fff2d8; border: 3px solid #805337;
+  border-radius: 12px; padding: 15px; box-shadow: 0 12px 28px #2e1c15aa;
+  font-family: inherit;
+}
+.food-menu::backdrop { background: #28211899; }
+.food-menu-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.food-menu-head h2 { font-size: clamp(18px, 4.6vw, 23px); line-height: 1.2; margin: 0; }
+.food-menu-eyebrow { color: #98613d; font-weight: 700; font-size: 11px; margin: 0 0 4px; }
+.food-menu-story, .food-menu-tip { font-size: 12px; line-height: 1.4; color: #6d5241; margin: 9px 0; }
+.food-menu-items { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 7px; }
+.food-menu-items li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; border: 1px solid #d5b28c; border-radius: 7px; background: #fffaf0; padding: 7px 10px; }
+.food-menu-items strong, .food-menu-items small { display: block; overflow-wrap: anywhere; }
+.food-menu-items small { color: #745c4b; font-size: 12px; }
+.food-menu-items button { min-height: 40px; min-width: 76px; }
+.food-menu button:focus-visible { outline: 2px solid #126568; outline-offset: 2px; }
