@@ -1,5 +1,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { buildCityUpgrade } from './city-upgrade.js';
+import { buildNeighborhoodV3, NEIGHBORHOOD_RESERVATIONS, NEIGHBORHOOD_PORTALS } from './neighborhood-v3.js';
+import { buildRiverV3 } from './river-v3.js';
+import { buildLightingV3 } from './lighting-v3.js';
 
 function makeCanvasTexture(size, painter, repeatX = 1, repeatY = 1, widthOverride = null) {
   const canvas = document.createElement('canvas');
@@ -274,7 +277,6 @@ export function buildRatchaburiWorld(scene, sunLight) {
   let lastLightX = Infinity, lastLightZ = Infinity;
   let refreshLights = true;
   const animated = {
-    waterTex: null,
     waterReflections: [],
     porchHalos: [],
     fireflies: null,
@@ -296,18 +298,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
   const hemi = new THREE.HemisphereLight(0xfff9ea, 0x7db36b, 1.02);
   scene.add(hemi);
 
-  sunLight.position.set(42, 54, -44);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.near = 4;
-  sunLight.shadow.camera.far = 175;
-  sunLight.shadow.camera.left = -44;
-  sunLight.shadow.camera.right = 44;
-  sunLight.shadow.camera.top = 44;
-  sunLight.shadow.camera.bottom = -44;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.035;
-  sunLight.shadow.radius = 2.5;
+  const lightingV3 = buildLightingV3(sunLight);
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -410,20 +401,6 @@ export function buildRatchaburiWorld(scene, sunLight) {
       ctx.fillRect(Math.random() * w, Math.random() * h, 3, 3);
     }
   }, 24, 160);
-
-  const waterTex = makeCanvasTexture(128, (ctx, w, h) => {
-    ctx.fillStyle = '#3da9cc';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#62c3e0';
-    for (let i = 0; i < 60; i++) {
-      ctx.fillRect(Math.random() * w, Math.random() * h, 16 + Math.random() * 18, 3);
-    }
-    ctx.fillStyle = '#bfefff';
-    for (let i = 0; i < 28; i++) {
-      ctx.fillRect(Math.random() * w, Math.random() * h, 8 + Math.random() * 10, 2);
-    }
-  }, 28, 10);
-  animated.waterTex = waterTex;
 
   // Upgraded 512x512 Detailed Thai Shophouse Facade Texture (Plaster, Cornices, Louvers, Balconies, AC Units, Rolling Shutters, Shop Sign)
   const shophouseTex = makeCanvasTexture(512, (ctx, w, h) => {
@@ -682,10 +659,23 @@ export function buildRatchaburiWorld(scene, sunLight) {
 
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, bumpMap: sidewalkBump, bumpScale: 0.09, roughness: 0.86, metalness: 0.03 });
   for (const sx of [-8.8, 8.8]) {
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.14, 1200), sidewalkMat);
-    sw.position.set(sx, 0.05, -612);
-    sw.receiveShadow = true;
-    scene.add(sw);
+    // Keep the continuous sidewalk except at newly walkable side streets and
+    // the Robinson plaza (its top plane was exactly coplanar and flickered).
+    let spans=[[-1155,-12]];
+    for(const portal of NEIGHBORHOOD_PORTALS.filter(p=>Math.sign(p.minX+p.maxX)===Math.sign(sx))) {
+      const mouthLo=portal.minZ+.30,mouthHi=portal.maxZ-.30;
+      spans=spans.flatMap(([lo,hi])=>mouthLo>=hi||mouthHi<=lo ? [[lo,hi]] :
+        [[lo,Math.min(hi,mouthLo)],[Math.max(lo,mouthHi),hi]].filter(([a,b])=>b-a>0.05));
+    }
+    for(const [lo,hi] of spans){
+      const geo = new THREE.BoxGeometry(4.6,.14,hi-lo);
+      const {uv,normal,position}=geo.attributes;
+      for(let i=0;i<uv.count;i++) if(normal.getY(i)>.9) uv.setY(i,(-12-(position.getZ(i)+(lo+hi)/2))/1200);
+      const sw = new THREE.Mesh(geo, sidewalkMat);
+      sw.position.set(sx,0.05,(lo+hi)/2);
+      sw.receiveShadow=true;
+      scene.add(sw);
+    }
   }
 
   const plazaMat = new THREE.MeshLambertMaterial({ color: 0xe6d6b8 });
@@ -701,13 +691,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
   riverWall.position.set(30, -0.95, 22.0);
   scene.add(riverWall);
 
-  const river = new THREE.Mesh(
-    new THREE.PlaneGeometry(280, 56),
-    new THREE.MeshStandardMaterial({ map: waterTex, bumpMap: waterTex, bumpScale: 0.12, roughness: 0.16, metalness: 0.26 })
-  );
-  river.rotation.x = -Math.PI / 2;
-  river.position.set(30, -0.55, 50);
-  scene.add(river);
+  const riverV3 = buildRiverV3(scene);
 
   const farBank = new THREE.Mesh(
     new THREE.BoxGeometry(280, 2.2, 26),
@@ -748,7 +732,9 @@ export function buildRatchaburiWorld(scene, sunLight) {
     shopPositions.push({ x: 17.5, z, rot: -Math.PI / 2, col: shopColors[(Math.abs(z) + 2) % shopColors.length], hScale: 0.96 + ((Math.abs(z) + 1) % 3) * 0.09 });
   }
 
-  const cityUpgrade = buildCityUpgrade(scene, { shopPositions });
+  const neighborhood = buildNeighborhoodV3(scene);
+  colliders.push(...neighborhood.colliders);
+  const cityUpgrade = buildCityUpgrade(scene, { shopPositions, reservations: NEIGHBORHOOD_RESERVATIONS, portals: NEIGHBORHOOD_PORTALS });
   colliders.push(...cityUpgrade.colliders);
   const tmpColor = new THREE.Color();
 
@@ -989,6 +975,8 @@ export function buildRatchaburiWorld(scene, sunLight) {
     diningTables,
     animated,
     cityUpgrade,
+    neighborhood,
+    riverV3,
     registerNightLight(light, morning = 0, evening = 0.75, night = 1.65) {
       nightLights.push({ light, morning, evening, night });
       refreshLights = true;
@@ -1007,6 +995,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
     },
     bounds: { minX: -28, maxX: 86, minZ: -1190, maxZ: 20.5 },
     isInsidePlayableArea(nx, nz) {
+      if (neighborhood.insideExtension(nx,nz)) return true;
       if (nz < -1190) return false;
       if (nz > 20.5) return Math.abs(nx - 62) <= 1.6 && nz <= 26;
       if (nx > 28 && nx <= 86 && nz >= -11 && nz < -1) return true;
@@ -1073,6 +1062,8 @@ export function buildRatchaburiWorld(scene, sunLight) {
       const p = presets[mode] || presets.morning;
       this.currentTimeMode = presets[mode] ? mode : 'morning';
       cityUpgrade.setTimeOfDay(this.currentTimeMode);
+      riverV3.setTimeOfDay(this.currentTimeMode);
+      lightingV3.setSkyDirection(this.currentTimeMode, p.sunDir);
       skyDome.uniforms.uHorizon.value.setHex(p.horizon);
       skyDome.uniforms.uLower.value.setHex(p.lower);
       skyDome.uniforms.uMid.value.setHex(p.mid);
@@ -1116,6 +1107,7 @@ export function buildRatchaburiWorld(scene, sunLight) {
       return Math.max(0, Math.round(z - (-1172)));
     },
     getZoneName(x, z) {
+      if (Math.abs(x)>28 && neighborhood.insideExtension(x,z) && z < -20) return `ซอยชุมชน · ราชบุรี (${Math.abs(Math.round(z))} ม.)`;
       if (z <= -1120) return 'โรบินสัน ไลฟ์สไตล์ ราชบุรี (1,200 ม.)';
       if (z <= -840) return 'ย่านชุมชนชาวดิน · ถ.ศรีสุริยวงศ์ (900 ม.)';
       if (z <= -480) return 'ถนนศรีสุริยวงศ์ · ซอย 1 (560 ม.)';
@@ -1128,13 +1120,13 @@ export function buildRatchaburiWorld(scene, sunLight) {
     },
     update(dt, elapsed, playerX, playerZ) {
       cityUpgrade.update(playerX, playerZ);
+      neighborhood.update(playerX, playerZ);
+      riverV3.update(elapsed);
       // Keep atmospheric sky dome centered on player
       skyDome.mesh.position.set(playerX, 0, playerZ);
       skyDome.uniforms.uTime.value = elapsed;
 
-      sunLight.position.set(playerX + 38, 56, playerZ - 42);
-      sunLight.target.position.set(playerX, 0, playerZ);
-      sunLight.target.updateMatrixWorld();
+      lightingV3.follow(playerX, playerZ);
 
       for (const ch of chunks) {
         ch.group.visible = Math.abs(playerZ - ch.zCenter) < 320;
@@ -1145,14 +1137,11 @@ export function buildRatchaburiWorld(scene, sunLight) {
         for (const nl of nightLights) {
           nl.light.getWorldPosition(lightPos);
           const reach = (nl.light.distance || 40) + 28;
-          nl.light.visible = nl.light.intensity > 0 && Math.hypot(playerX-lightPos.x,playerZ-lightPos.z) <= reach;
+          nl.light.visible = nl.light.intensity > 0 && (!nl.light.isPointLight || Math.hypot(playerX-lightPos.x,playerZ-lightPos.z) <= reach);
         }
         lastLightX=playerX; lastLightZ=playerZ; refreshLights=false;
       }
 
-      if (animated.waterTex) {
-        animated.waterTex.offset.x = (elapsed * 0.06) % 1;
-      }
       for (const wr of animated.waterReflections) {
         const ripple = Math.sin(elapsed * wr.speed + wr.phase);
         wr.mesh.scale.x = 1.0 + ripple * 0.16;

@@ -321,17 +321,6 @@ export function buildExtras(scene, world) {
   scene.add(extraHemi);
   if (world.registerNightLight) world.registerNightLight(extraHemi, 0.22, 0.14, 0.03);
 
-  // ผิวน้ำเป็นคลื่นจริงแบบเบาแรง CPU (84x22 segments ~4x lighter on mobile)
-  let river = null;
-  scene.traverse((o) => { if (o.geometry?.type === 'PlaneGeometry' && o.geometry.parameters.width === 280) river = o; });
-  if (river) {
-    river.geometry = new THREE.PlaneGeometry(280, 56, 84, 22);
-    if (river.material) {
-      river.material.roughness = 0.14;
-      river.material.metalness = 0.30;
-    }
-  }
-
   // ตลิ่งหิน เสาไม้กันตลิ่ง กอกก และกระสอบ–ตะกร้าหน้าตลาดเก่า
   const rnd = (i) => (Math.sin(i * 91.7) * 43758.5) % 1;
   for (let i = 0, x = -28; x < 88; x += 0.9, i++) {
@@ -352,8 +341,6 @@ export function buildExtras(scene, world) {
     add(scene, new THREE.CylinderGeometry(1, 0.75, 1, 10, 1, true), 0xa9783f, x + 0.8, 0.32, 20, 0.3, 0.45, 0.3);
   }
 
-  let frameCounter = 0;
-
   return {
     inDiningRoom,
     releaseFish(x = PIER.x) {
@@ -368,7 +355,6 @@ export function buildExtras(scene, world) {
       // Local camera cutaway: preserve physical wall collisions while allowing
       // players to see the seated avatar and meal inside the room.
       for (const mesh of roomOccluders) mesh.visible = !interior;
-      frameCounter++;
       for (const s of swingers) s.o.rotation.z = Math.sin(t * 1.7 + s.phase) * 0.07 + Math.sin(t * 3.1 + s.phase) * 0.025;
       // Natural 2-axis wind pendulum sway on all original Koikee Market lanterns!
       for (const l of world.animated.lanterns || []) {
@@ -380,14 +366,6 @@ export function buildExtras(scene, world) {
           m.position.y = arcY;
           m.position.z = l.z + swayZ;
         }
-      }
-      if (river) {
-        const pos = river.geometry.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          pos.setZ(i, Math.sin(pos.getX(i) * 0.45 + t * 1.3) * 0.055 + Math.sin(pos.getY(i) * 0.85 + t * 1.8) * 0.04);
-        }
-        pos.needsUpdate = true;
-        if (frameCounter % 2 === 0) river.geometry.computeVertexNormals();
       }
       for (const { f, cx, phase } of tubFish) {
         const a = t * 1.4 + phase;

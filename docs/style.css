@@ -757,3 +757,61 @@ body.is-portrait .portrait-lock {
 .food-menu-items small { color: #745c4b; font-size: 12px; }
 .food-menu-items button { min-height: 40px; min-width: 76px; }
 .food-menu button:focus-visible { outline: 2px solid #126568; outline-offset: 2px; }
+
+/* A private conversation panel, separate from the multiplayer chat and menu. */
+.npc-dialog {
+  width: min(490px, calc(100vw - 26px));
+  max-height: none;
+  box-sizing: border-box;
+  padding: 0;
+  border: 2px solid #795340;
+  border-radius: 14px;
+  color: #35291f;
+  background: #fff2dd;
+  box-shadow: 0 13px 33px #21171193;
+  font-family: inherit;
+}
+.npc-dialog::backdrop { background: #2c231ba6; }
+.npc-dialog-layout {
+  display: grid;
+  grid-template-rows: auto auto minmax(36px,1fr) auto auto auto;
+  gap: 7px;
+  padding: 13px;
+  height: min(465px, calc(var(--npc-visible-height, 100dvh) - 20px));
+  box-sizing: border-box;
+}
+.npc-dialog-head { display:flex; align-items: center; justify-content: space-between; gap: 12px; }
+.npc-dialog-head h2 { font-size: clamp(18px, 4vw, 23px); margin: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.npc-dialog-kicker { font-size: 12px; font-weight: 700; color: #86583d; margin: 0 0 2px; }
+.npc-dialog-privacy, .npc-dialog-status { font-size: 11px; line-height: 1.25; color:#684c3c; margin: 0; }
+.npc-dialog-status { min-height: 14px; }
+.npc-dialog-log { display:flex; flex-direction:column; align-items: stretch; gap: 8px; margin:0; padding:8px; list-style:none; overflow:auto; background:#f8e5c8; border:1px solid #ddbe99; border-radius:8px; overscroll-behavior:contain; }
+.npc-dialog-log li { width:fit-content; max-width:91%; padding:6px 9px; border:1px solid #d6b68d; border-radius:9px; font-size:14px; line-height:1.42; background:#fffaf0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.npc-dialog-log li[data-role="user"] { align-self: end; background: #e4efdf; border-color:#adc6a6; }
+.npc-dialog-log strong { display:block; margin-bottom:2px; color:#69523d; font-size:11px; }
+.npc-dialog-starters { display:flex; gap:5px; flex-wrap:wrap; }
+.npc-dialog-starters button, .npc-dialog-head button, .npc-dialog-form button { min-height:40px; min-width:44px; }
+.npc-dialog-form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; margin:0; }
+.npc-dialog-form input { min-height:40px; min-width:0; box-sizing:border-box; border:1px solid #a47c5b; border-radius:5px; padding:6px 7px; background:#fffaf1; color:#33271e; font:inherit; font-size:16px; }
+.npc-dialog :focus-visible { outline:2px solid #17665b; outline-offset:2px; }
+.npc-dialog button:disabled { opacity:.6; cursor:wait; }
+.npc-dialog-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+@media (max-height: 400px) {
+  .npc-dialog-layout { padding:9px; gap:4px; }
+  .npc-dialog-log { gap:4px; padding:5px; }
+  .npc-dialog-starters { flex-wrap:nowrap; overflow-x:auto; padding:2px; }
+  .npc-dialog-starters button { white-space:nowrap; }
+}
+.npc-dialog[data-keyboard="true"] .npc-dialog-starters { display:none; }
+
+.npc-talk-button {
+  bottom: 156px; background: #e0ead8; color: #31563b;
+  border-color: #60764c; cursor: pointer; pointer-events:auto;
+  max-width: calc(100vw - 180px); white-space: normal;
+  text-align: center; box-shadow: 0 2px 5px #2e3c3240;
+}
+.npc-talk-button:hover,.npc-talk-button:focus-visible { background:#f0f5e2; }
+@media(max-height:500px) and (orientation:landscape){
+  .npc-talk-button {bottom: 76px;max-width: 52vw;font-size:12px;padding:5px 9px;}
+  .interact-prompt {bottom:116px;max-width:52vw;white-space:normal;}
+}

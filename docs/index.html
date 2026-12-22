@@ -97,6 +97,7 @@
     <div id="toast-banner" class="wood-box toast-banner hidden" role="status" aria-live="polite"></div>
     <div id="tandem-prompt" class="wood-box tandem-prompt hidden" role="status"></div>
     <button id="interact-prompt" class="wood-box tandem-prompt interact-prompt hidden" type="button"></button>
+    <button id="npc-talk-button" class="wood-box tandem-prompt npc-talk-button hidden" type="button"></button>
 
     <dialog id="food-menu" class="food-menu" aria-labelledby="food-menu-title">
       <div class="food-menu-head">
@@ -106,6 +107,24 @@
       <p id="food-menu-story" class="food-menu-story"></p>
       <ul id="food-menu-items" class="food-menu-items"></ul>
       <p class="food-menu-tip">เลือกอาหารเพื่อถือไปนั่งกินที่โต๊ะ หรือถือเดินต่อได้เลย</p>
+    </dialog>
+
+    <dialog id="npc-dialog" class="npc-dialog" aria-labelledby="npc-dialog-name" aria-describedby="npc-dialog-privacy">
+      <div class="npc-dialog-layout">
+        <header class="npc-dialog-head">
+          <div><p id="npc-dialog-role" class="npc-dialog-kicker">เพื่อนบ้านในเกม</p><h2 id="npc-dialog-name"></h2></div>
+          <button id="npc-dialog-close" class="classic-btn small" type="button" autofocus aria-label="ปิดบทสนทนา">ปิด</button>
+        </header>
+        <p id="npc-dialog-privacy" class="npc-dialog-privacy">ตัวละคร AI สมมติ ไม่ใช่คนจริงหรือผู้เชี่ยวชาญ · ข้อความไม่แสดงในแชทผู้เล่น แต่อาจส่งไปยังผู้ให้บริการ AI โปรดอย่าใส่ข้อมูลส่วนตัว</p>
+        <ol id="npc-dialog-log" class="npc-dialog-log" role="log" aria-label="บทสนทนา" aria-live="polite" aria-relevant="additions"></ol>
+        <div id="npc-dialog-starters" class="npc-dialog-starters" aria-label="ชวนคุย"></div>
+        <p id="npc-dialog-status" class="npc-dialog-status" role="status" aria-live="polite"></p>
+        <form id="npc-dialog-form" class="npc-dialog-form">
+          <label class="npc-dialog-sr" for="npc-dialog-text">ข้อความถึงตัวละคร</label>
+          <input id="npc-dialog-text" maxlength="320" autocomplete="off" placeholder="พิมพ์ข้อความ…" enterkeyhint="send" required />
+          <button id="npc-dialog-send" class="classic-btn" type="submit">ส่ง</button>
+        </form>
+      </div>
     </dialog>
 
     <!-- Desktop Bottom Bar: Emotes + Quick Chat + Classic Hints -->
@@ -154,7 +173,7 @@
         <div class="postcard-header">
           <div class="stamp-tag">สเกล 1:1 · หอนาฬิกา → โรบินสัน ราชบุรี (1.2 กม.)</div>
           <h1>วันวานริมแม่กลอง</h1>
-          <p class="subtitle">เซิร์ฟเวอร์รวมออนไลน์ · ปั่นจักรยานซ้อนท้ายกับเพื่อนได้ทันที</p>
+          <p class="subtitle">แวะพักใจในเมืองราชบุรี · เดินเที่ยว คุยกับเพื่อนบ้าน และปั่นจักรยานด้วยกัน</p>
         </div>
 
         <div class="postcard-body">
@@ -183,7 +202,7 @@
           </div>
 
           <button id="btn-enter" class="classic-btn large">เข้าสู่เซิร์ฟเวอร์รวมเมืองราชบุรี</button>
-          <p class="postcard-footnote">ไม่ต้องสร้างห้องหรือใส่รหัส · เจอผู้เล่นอื่นทันทีในเมืองเดียวกัน</p>
+          <p class="postcard-footnote">เมื่อเชื่อมต่อเซิร์ฟเวอร์ออนไลน์ ผู้เล่นจะอยู่ในเมืองเดียวกัน ไม่ต้องสร้างห้อง</p>
         </div>
       </div>
     </div>

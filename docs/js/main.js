@@ -6,6 +6,9 @@ import { MultiplayerClient } from './net.js';
 import { buildExtras, inPier, PIER } from './extras.js';
 import { createCollisionWorld } from './collision.js';
 import { menuFor, heldDish, dishKey, diningSeat } from './menus.js';
+import { buildEldersV3 } from './elders-v3.js';
+import { createNpcDialog } from './npc-dialog.js';
+import { buildPlazaDetails } from './plaza-detail.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
@@ -22,6 +25,7 @@ const fpsBadge = document.getElementById('fps-badge');
 const toastBanner = document.getElementById('toast-banner');
 const tandemPrompt = document.getElementById('tandem-prompt');
 const interactPrompt = document.getElementById('interact-prompt');
+const talkPrompt = document.getElementById('npc-talk-button');
 const foodMenu = document.getElementById('food-menu');
 const foodMenuTitle = document.getElementById('food-menu-title');
 const foodMenuStory = document.getElementById('food-menu-story');
@@ -134,6 +138,15 @@ window.addEventListener('resize', resizeRenderer);
 
 const world = buildRatchaburiWorld(scene, sunLight);
 const extras = buildExtras(scene, world);
+const elders = buildEldersV3(scene, world);
+world.colliders.push(...elders.colliders);
+const plazaDetails=buildPlazaDetails(scene,world);
+world.colliders.push(...plazaDetails.colliders);
+const dialogueNpcs = [...elders.npcs, ...world.marketStalls.map(stall=>({
+  id:stall.id,name:stall.name,role:'เพื่อนบ้านและคนขายของในราชบุรี',
+  x:stall.x,z:stall.z,radius:stall.reach ?? 3.2,
+  greeting:'สวัสดีจ้า แวะพักคุยกันก่อนได้ วันนี้เป็นอย่างไรบ้าง',
+}))];
 const collision = createCollisionWorld(world.colliders, (x,z)=>world.isInsidePlayableArea(x,z));
 const musicBox = new MusicBoxPlayer((trackName) => {
   trackNameLabel.textContent = `เพลง: ${trackName}`;
@@ -147,6 +160,7 @@ const completedQuests = new Set();
 let activeQuestId = null;
 let nearbyBikeDriver = null; // { id, name, rp }
 let nearbyStall = null;
+let nearbyNpc = null;
 let activeSeat = null;
 let nearbyTable = null;
 const vel = { x: 0, z: 0 };
@@ -187,6 +201,25 @@ let lastPointerY = 0;
 // Input state
 const keys = {};
 const joy = { active: false, id: null, dx: 0, dy: 0 };
+const npcDialog = createNpcDialog({
+  endpoint:location.hostname.endsWith('github.io') ? null : '/npc-chat',
+  onOpen() {
+    if(selfState.riding_on) dismountTandem();
+    if(selfState.bike){selfState.bike=false;selfAvatar.setBike(false);}
+    selfState.moving=false;
+    vel.x=vel.z=0;
+    for (const key of Object.keys(keys)) keys[key]=false;
+    joy.active=false; joy.dx=joy.dy=0;
+    joystickKnob.style.transform='';
+    net.sendState(selfState,true);
+  }
+});
+function talkToNeighbor() {
+  if(!joined || foodMenu.open || npcDialog.isOpen || !nearbyNpc) return;
+  npcDialog.open(nearbyNpc);
+}
+talkPrompt?.addEventListener('click',talkToNeighbor);
+
 
 // FPS & Frame-Time Telemetry
 const perfStats = {
@@ -205,6 +238,7 @@ const net = new MultiplayerClient({
     connDot.className = `conn-dot ${status}`;
     connStatusText.textContent = message;
     wsUrlInput.value = net.wsUrl || '';
+    updateOnlineCount();
   },
   onWelcome(id, players) {
     for (const p of players) {
@@ -281,7 +315,9 @@ function upsertRemotePlayer(p) {
 
 function updateOnlineCount() {
   const total = 1 + remotePlayers.size;
-  onlineBadge.textContent = `ออนไลน์: ${total} คน (เซิร์ฟเวอร์รวม)`;
+  onlineBadge.textContent = net.isOnline ? `ออนไลน์: ${total} คน (เซิร์ฟเวอร์รวม)` :
+    net.mode==='local' ? `ในเครื่อง: ${total} คน (เฉพาะเบราว์เซอร์นี้)` :
+    net.mode==='connecting' ? 'กำลังเชื่อมต่อเซิร์ฟเวอร์…' : 'ออฟไลน์ · ยังไม่พบผู้เล่นข้ามเครื่อง';
 }
 
 // --- Toast Helper ---
@@ -613,7 +649,7 @@ chatForm.addEventListener('submit', (e) => {
 
 // --- Keyboard Controls ---
 window.addEventListener('keydown', (e) => {
-  if (foodMenu.open) return;
+  if (foodMenu.open || npcDialog.isOpen) return;
   if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
     return;
   }
@@ -630,6 +666,8 @@ window.addEventListener('keydown', (e) => {
     toggleTandemAction();
   } else if (e.code === 'KeyE') {
     performInteract();
+  } else if (e.code === 'KeyC') {
+    talkToNeighbor();
   } else if (e.code === 'KeyT') {
     cycleTimeOfDay();
   } else if (e.code === 'Digit1') triggerEmote('สวัสดี!');
@@ -764,7 +802,7 @@ function tablePreferred(table, stall) {
 }
 
 function performInteract() {
-  if (!joined || foodMenu.open) return;
+  if (!joined || foodMenu.open || npcDialog.isOpen) return;
   if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
     selfState.held = '';
     selfAvatar.setHeldItem('');
@@ -838,6 +876,9 @@ window.__GAME_DEBUG__ = {
   getState: () => ({
     selfState: { ...selfState },
     remoteCount: remotePlayers.size,
+    netMode:net.mode,
+    nearbyNpc:nearbyNpc?.id??null,
+    npcCount:dialogueNpcs.length,
     activeQuestId,
     completedQuests: Array.from(completedQuests),
     collectedCount: collectedIds.size,
@@ -909,6 +950,7 @@ function tick() {
   }
 
   world.update(dt, elapsed, selfState.x, selfState.z);
+  elders.update(dt,elapsed,selfState.x,selfState.z);
   extras.update(dt, elapsed, selfState.x, selfState.z);
 
   if (!joined) {
@@ -946,7 +988,7 @@ function tick() {
     if (keys.KeyA || keys.ArrowLeft) inX -= 1;
     if (keys.KeyD || keys.ArrowRight) inX += 1;
     if (joy.active) { inX += joy.dx; inZ += joy.dy; }
-    if (foodMenu.open) { inX = 0; inZ = 0; }
+    if (foodMenu.open || npcDialog.isOpen) { inX = 0; inZ = 0; }
 
     const len = Math.hypot(inX, inZ);
     if (selfState.seated && len > 0.12) leaveSeat();
@@ -1016,6 +1058,18 @@ function tick() {
       }
     }
     nearbyStall = closestStall;
+    nearbyNpc = null;
+    let npcDistance=Infinity;
+    for(const npc of dialogueNpcs) {
+      const distance=Math.hypot(selfState.x-npc.x,selfState.z-npc.z);
+      if(distance<npcDistance && distance<(npc.radius??3.2)){nearbyNpc=npc;npcDistance=distance;}
+    }
+    if(talkPrompt) {
+      const show=!!nearbyNpc&&!foodMenu.open&&!npcDialog.isOpen;
+      const label=show?`คุยกับ ${nearbyNpc.name} [C]`:'';
+      if(talkPrompt.textContent!==label)talkPrompt.textContent=label;
+      talkPrompt.classList.toggle('hidden',!show);
+    }
 
     let closestTable = null;
     let bestTableD = 2.8;
@@ -1033,7 +1087,7 @@ function tick() {
     nearbyTable = closestTable;
 
     if (interactPrompt) {
-      if (foodMenu.open) {
+      if (foodMenu.open || npcDialog.isOpen) {
         interactPrompt.classList.add('hidden');
       } else if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
         interactPrompt.textContent = 'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง';

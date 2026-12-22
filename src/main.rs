@@ -4,10 +4,18 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod npc_ai;
+
+const MAX_CONNECTIONS: usize = 96;
+const MAX_PLAYERS: usize = 32;
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+struct ConnectionGuard;
+impl Drop for ConnectionGuard { fn drop(&mut self) { ACTIVE_CONNECTIONS.fetch_sub(1,Ordering::AcqRel); } }
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -76,7 +84,8 @@ fn main() {
     let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let static_dir = env::var("STATIC_DIR").unwrap_or_else(|_| "docs".to_string());
     let static_root = fs::canonicalize(&static_dir).unwrap_or_else(|_| PathBuf::from(&static_dir));
-    let addr = format!("0.0.0.0:{}", port);
+    let bind_host = env::var("BIND_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let addr = format!("{}:{}", bind_host, port);
 
     let listener = TcpListener::bind(&addr).expect("Failed to bind TCP listener");
     let world = Arc::new(Mutex::new(WorldState::new()));
@@ -90,10 +99,17 @@ fn main() {
 
     for incoming in listener.incoming() {
         match incoming {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                if ACTIVE_CONNECTIONS.fetch_add(1,Ordering::AcqRel) >= MAX_CONNECTIONS {
+                    ACTIVE_CONNECTIONS.fetch_sub(1,Ordering::AcqRel);
+                    let _=stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    send_http_response(&mut stream,"503 Service Unavailable","text/plain",b"Server busy. Please retry shortly.");
+                    continue;
+                }
                 let world_ref = Arc::clone(&world);
                 let root_ref = static_root.clone();
                 thread::spawn(move || {
+                    let _guard=ConnectionGuard;
                     handle_connection(stream, world_ref, root_ref);
                 });
             }
@@ -108,8 +124,11 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let mut header_buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
+    let header_deadline = std::time::Instant::now() + Duration::from_secs(15);
 
     loop {
+        let Some(remaining) = header_deadline.checked_duration_since(std::time::Instant::now()) else { return; };
+        let _ = stream.set_read_timeout(Some(remaining));
         match stream.read(&mut chunk) {
             Ok(0) => return,
             Ok(n) => {
@@ -122,7 +141,12 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
         }
     }
 
-    let req_str = String::from_utf8_lossy(&header_buf);
+    let Some(header_end) = header_buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4) else { return; };
+    if header_end > 16384 {
+        send_http_response(&mut stream, "431 Request Header Fields Too Large", "text/plain", b"Request headers too large");
+        return;
+    }
+    let Ok(req_str) = std::str::from_utf8(&header_buf[..header_end]) else { return; };
     let mut lines = req_str.lines();
     let request_line = match lines.next() {
         Some(line) => line,
@@ -135,13 +159,29 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
     let path_only = raw_target.split('?').next().unwrap_or("/");
 
     let mut headers = HashMap::new();
+    let mut invalid_npc_header = false;
     for line in lines {
         if line.is_empty() {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            if k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+                invalid_npc_header = true;
+            }
+            let name = k.trim().to_ascii_lowercase();
+            if headers.insert(name.clone(), v.trim().to_string()).is_some()
+                && matches!(name.as_str(), "host" | "origin" | "sec-fetch-site" | "content-length" | "content-type" | "transfer-encoding")
+            {
+                invalid_npc_header = true;
+            }
+        } else {
+            invalid_npc_header = true;
         }
+    }
+
+    if path_only == "/npc-chat" {
+        npc_ai::handle(&mut stream, method, &headers, invalid_npc_header, &header_buf[header_end..]);
+        return;
     }
 
     if path_only == "/ws"
@@ -283,6 +323,12 @@ fn handle_websocket(mut read_stream: TcpStream, world: Arc<Mutex<WorldState>>) {
 
     let player_id = {
         let mut w = world.lock().unwrap();
+        if w.clients.len() >= MAX_PLAYERS {
+            let mut out=write_stream;
+            let payload=[0x03,0xf5]; // WS close status 1013: Try Again Later.
+            let _=send_ws_frame(&mut out,0x8,&payload);
+            return;
+        }
         let id = w.next_id.fetch_add(1, Ordering::Relaxed);
         let spawn_angle = (id as f64) * 1.4;
         let player = PlayerState {
@@ -335,10 +381,16 @@ fn handle_websocket(mut read_stream: TcpStream, world: Arc<Mutex<WorldState>>) {
         id
     };
 
+    let mut rate_window=Instant::now();
+    let mut messages=0u16;
     loop {
         match read_ws_frame(&mut read_stream) {
             Ok(Some((opcode, payload))) => match opcode {
                 0x1 => {
+                    if rate_window.elapsed()>=Duration::from_secs(1) {rate_window=Instant::now();messages=0;}
+                    messages+=1;
+                    if messages>60 {break;}
+                    if messages>35 {continue;}
                     if let Ok(text) = String::from_utf8(payload) {
                         process_client_message(player_id, &text, &world);
                     }
@@ -472,7 +524,7 @@ fn read_ws_frame(stream: &mut TcpStream) -> std::io::Result<Option<(u8, Vec<u8>)
         payload_len = u64::from_be_bytes(ext) as usize;
     }
 
-    if payload_len > 65536 {
+    if !masked || payload_len > 65536 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "Frame too large",
@@ -680,7 +732,7 @@ fn extract_json_f64(json: &str, key: &str) -> Option<f64> {
     let end = val
         .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'))
         .unwrap_or(val.len());
-    val[..end].parse::<f64>().ok()
+    val[..end].parse::<f64>().ok().filter(|n|n.is_finite())
 }
 
 fn extract_json_bool(json: &str, key: &str) -> Option<bool> {
