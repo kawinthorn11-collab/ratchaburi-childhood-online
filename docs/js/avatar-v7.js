@@ -15,6 +15,8 @@ const joints=[
 ];
 const smooth=(a,b,y)=>{const t=THREE.MathUtils.clamp((y-a)/(b-a),0,1);return t*t*(3-2*t);};
 const blend=(a,b,t)=>[[a,1-t],[b,t]];
+const sides=['left','right'];
+const gripBones=[BONE.root,BONE.pelvis,BONE.spine,BONE.rightUpper,BONE.rightFore,BONE.rightHand];
 export function skinWeights(name,x,y,z) {
   const arm=x<0?[BONE.leftUpper,BONE.leftFore,BONE.leftHand]:[BONE.rightUpper,BONE.rightFore,BONE.rightHand];
   const leg=x<0?[BONE.leftThigh,BONE.leftShin,BONE.leftFoot]:[BONE.rightThigh,BONE.rightShin,BONE.rightFoot];
@@ -116,13 +118,14 @@ export function createSoftAnimeAvatar(groups,gender) {
   const handAnchor=new THREE.Group();handAnchor.position.set(.009,-.048,.018);bones[BONE.rightHand].add(handAnchor);
   const gripRotation=new THREE.Quaternion();
   const rest=bones.map(b=>b.position.clone());
+  let lastShirt;
   return {root,bones,skeleton,handAnchor,utensilAnchor:bones[BONE.rightHand],gender,triangles:groups.reduce((n,g)=>n+g.triangles,0),drawCalls:groups.length,
-    setShirt(shirt){for(const {material,original} of tints){if(!shirt||shirt==='#f6f1e3'||shirt==='#f4f0e6')material.color.copy(original);else material.color.set(shirt);}},
+    setShirt(shirt){if(shirt===lastShirt)return;lastShirt=shirt;for(const {material,original} of tints){if(!shirt||shirt==='#f6f1e3'||shirt==='#f4f0e6')material.color.copy(original);else material.color.set(shirt);}},
     dispose(){skeleton.dispose();for(const {material} of tints)material.dispose();root.removeFromParent();},
     pose({leftArm,rightArm,leftLeg,rightLeg,moving=false,bike=false,passenger=false,seated=false,held=false,eating=false,action=null,phase=0,elapsed=0,progress=0}){
       for(let i=0;i<bones.length;i++){bones[i].rotation.set(0,0,0);bones[i].position.copy(rest[i]);}
       bones[BONE.head].rotation.y=Math.sin(elapsed*.7)*.018;
-      for(const side of ['left','right']){
+      for(const side of sides){
         const l=side==='left',u=bones[l?BONE.leftUpper:BONE.rightUpper],f=bones[l?BONE.leftFore:BONE.rightFore],h=bones[l?BONE.leftHand:BONE.rightHand],th=bones[l?BONE.leftThigh:BONE.rightThigh],sh=bones[l?BONE.leftShin:BONE.rightShin],ft=bones[l?BONE.leftFoot:BONE.rightFoot];
         const a=l?leftArm:rightArm,k=l?leftLeg:rightLeg;
         u.rotation.x=THREE.MathUtils.clamp(a.x,-1.5,1.1);u.rotation.z=a.z*.75;
@@ -159,7 +162,7 @@ export function createSoftAnimeAvatar(groups,gender) {
       // The wrist drives position, but takeaway food stays upright rather than rotating
       // ninety degrees with the bent forearm. During eating give it a slight tilt.
       gripRotation.identity();
-      for(const n of [BONE.root,BONE.pelvis,BONE.spine,BONE.rightUpper,BONE.rightFore,BONE.rightHand])gripRotation.multiply(bones[n].quaternion);
+      for(const n of gripBones)gripRotation.multiply(bones[n].quaternion);
       handAnchor.quaternion.copy(gripRotation.invert());
       if(action==='eat'||action==='drink')handAnchor.rotateX(Math.sin(Math.PI*progress)*.22);
       if(seated)root.position.y=-.16;else if(bike){root.position.y=-.20;bones[BONE.spine].rotation.x=.30;bones[BONE.spine].position.z+=.155;bones[BONE.spine].position.y-=.075;}else if(passenger)root.position.y=-.25;else root.position.y=0;

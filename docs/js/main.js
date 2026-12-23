@@ -24,6 +24,8 @@ import { buildRobinsonLobbyV5 } from './robinson-lobby-v5.js';
 import { createLifeAudioV5 } from './life-audio-v5.js';
 import { createOrbitCamera, createJoystickInput, orbitPosition } from './camera-v6.js';
 import { restoreHeldMeal,persistHeldMeal,nutritionForDish,buyDish } from './food-life-v5.js';
+import { createPerfMetrics,writeText,remoteCouldBeVisible } from './perf-v8.js';
+import { createCommunityV8 } from './community-v8.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
@@ -159,15 +161,19 @@ const sunLight = new THREE.DirectionalLight(0xfff4d6, 1.3);
 
 let renderScale = Math.min(window.devicePixelRatio || 1, 2.0);
 let slowReports = 0, fastReports = 0;
+let renderWidth=0,renderHeight=0;
 function resizeRenderer() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   // Keep adaptive render resolution at or below the current display DPR (cap 2).
   renderScale = Math.min(renderScale, Math.min(window.devicePixelRatio || 1, 2.0));
-  renderer.setPixelRatio(renderScale);
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  if(renderer.getPixelRatio()!==renderScale)renderer.setPixelRatio(renderScale);
+  if(renderWidth!==w||renderHeight!==h){
+    renderWidth=w;renderHeight=h;
+    renderer.setSize(w,h,false);
+    camera.aspect=w/h;
+    camera.updateProjectionMatrix();
+  }
   checkOrientation();
 }
 resizeRenderer();
@@ -208,15 +214,16 @@ const musicBox = new MusicBoxPlayer((trackName) => {
 
 // --- Game & Quest State ---
 let joined = false;
+let communityV8=null;
 let selectedShirt = '#f6f1e3';
 const collectedIds = new Set();
 const completedQuests = new Set();
 let activeQuestId = null;
 let nearbyBikeDriver = null; // { id, name, rp }
-let nearbyStall = null;
+let nearbyStall = null,nearbyStallDist=Infinity;
 let nearbyNpc = null;
 let activeSeat = null;
-let nearbyTable = null;
+let nearbyTable = null,nearbyTableDist=Infinity;
 let shopGuideActive=false;
 let lastGuideText='';
 let lastGuideToast=0;
@@ -277,7 +284,7 @@ function setCharacterGender(gender){
   if(!life.setGender(gender))return false;characterGender=gender;selfState.gender=gender;selfAvatar.setGender(gender);if(genderPicker)genderPicker.value=gender;if(joined)net.sendState(selfState,true);return true;
 }
 if(genderPicker)genderPicker.addEventListener('change',()=>{if(!setCharacterGender(genderPicker.value))genderPicker.value=characterGender;});
-function otherModal(){return foodMenu.open||npcDialog.isOpen||shop.isOpen||jobs.isOpen||bathroomController.isBusy||!!lifeAction;}
+function otherModal(){return foodMenu.open||npcDialog.isOpen||shop.isOpen||jobs.isOpen||bathroomController.isBusy||!!lifeAction||!!communityV8?.isOpen;}
 function consumeHeldMeal(){
   if(!joined||otherModal()||selfState.bike||selfState.riding_on)return false;
   const item=heldDish(selfState.held),nutrition=nutritionForDish(item);if(!nutrition)return false;
@@ -395,6 +402,14 @@ shopGuideButton?.addEventListener('click',()=>{
 
 
 // FPS & Frame-Time Telemetry
+const perfMetrics=createPerfMetrics();
+// Include every draw pass in each sample; r160 otherwise resets after shadows.
+renderer.info.autoReset=false;
+canvas.addEventListener('webglcontextlost',()=>perfMetrics.contextLost());
+canvas.addEventListener('webglcontextrestored',()=>{
+  perfMetrics.contextRestored();
+  renderer.info.autoReset=false;
+});
 const perfStats = {
   samples: [],
   minFps: Infinity,
@@ -418,23 +433,41 @@ const net = new MultiplayerClient({
       if (p.id !== id) upsertRemotePlayer(p);
     }
     updateOnlineCount();
+    if(net.protocol>=2)net.sendCommunityAction({kind:'status'});
   },
+  onOnlineCount(){updateOnlineCount();},
+  onPlayerEvent(event){
+    const rp=remotePlayers.get(event.id);
+    if(rp)rp.avatar.showBubble(event.text,event.kind==='chat'?4.5:3.6);
+  },
+  onCommunityEvent(event){communityV8?.onNetworkEvent(event);},
+  onSendRejected(){showToast('การส่งข้อมูลยังไม่สำเร็จ · ลองอีกครั้งนะครับ',2400);},
   onPlayerUpdate(player) {
     if (!player || player.id === net.playerId) return;
+    const isNew=!remotePlayers.has(player.id);
     upsertRemotePlayer(player);
-    updateOnlineCount();
+    if(isNew)updateOnlineCount();
   },
-  onPlayerLeave(id) {
+  onPlayerLeave(id,detail) {
     const rp = remotePlayers.get(id);
     if (rp) {
       scene.remove(rp.avatar.group);rp.avatar.dispose();
       remotePlayers.delete(id);
       if (selfState.riding_on === id) {
-        dismountTandem('เพื่อนออกจากเซิร์ฟเวอร์แล้ว ลงจากเบาะซ้อนท้ายอัตโนมัติ');
+        dismountTandem(detail?.reason==='range'?'เพื่อนอยู่นอกพื้นที่ใกล้เคียงแล้ว ลงจากเบาะซ้อนท้าย':'เพื่อนออกจากเซิร์ฟเวอร์แล้ว ลงจากเบาะซ้อนท้ายอัตโนมัติ');
       }
       updateOnlineCount();
     }
   },
+});
+communityV8=createCommunityV8({
+  scene,getPlayer:()=>selfState,
+  getOnline:()=>net.mode==='ws'&&net.protocol>=2,
+  getNearbyPeers:()=>Array.from(remotePlayers.values(),rp=>({id:rp.id,name:rp.name,x:rp.targetX,z:rp.targetZ})).filter(p=>Math.hypot(p.x-selfState.x,p.z-selfState.z)<=40),
+  sendAction:action=>{if(action.kind==='cleanup'||action.kind==='invite')net.sendState(selfState,true);return net.sendCommunityAction(action);},
+  onToast:showToast,storage:gameStorage,
+  canOpen:()=>joined&&!inputsBlocked(),
+  onOpen:()=>{clearInput();closeHudDisclosures();},
 });
 
 function upsertRemotePlayer(p) {
@@ -469,7 +502,10 @@ function upsertRemotePlayer(p) {
   rp.avatar.setPassenger(rp.riding_on > 0);
   if (rp.avatar.heldItem === 'fishbucket' && !p.held && inPier(p.x, p.z)) extras.releaseFish(p.x);
   rp.avatar.setHeldItem(p.held || '');
-  rp.avatar.setDiningTable(p.seated ? diningSeat(world.diningTables,p.x,p.z) : null);
+  if(p.seated){
+    if(!rp.avatar.seatedMode||!rp.avatar.dining||p.x!==rp.targetX||p.z!==rp.targetZ)
+      rp.avatar.setDiningTable(diningSeat(world.diningTables,p.x,p.z));
+  }else if(rp.avatar.dining)rp.avatar.setDiningTable(null);
   rp.avatar.setSeated(!!p.seated);
 
   rp.targetX = typeof p.x === 'number' ? p.x : rp.targetX;
@@ -488,10 +524,10 @@ function upsertRemotePlayer(p) {
 }
 
 function updateOnlineCount() {
-  const total = 1 + remotePlayers.size;
-  onlineBadge.textContent = net.isOnline ? `ออนไลน์ · ${total} คน` :
+  const total = net.onlineCount;
+  writeText(onlineBadge,net.isOnline ? `ออนไลน์ · ${total} คน` :
     net.mode==='local' ? `ในเครื่อง · ${total} คน` :
-    net.mode==='connecting' ? 'กำลังเชื่อมต่อ…' : 'ออฟไลน์ · เล่นคนเดียว';
+    net.mode==='connecting' ? 'กำลังเชื่อมต่อ…' : 'ออฟไลน์ · เล่นคนเดียว');
 }
 
 // --- Toast Helper ---
@@ -597,8 +633,8 @@ function updateQuestTracker() {
   if (!activeQuestId) {
     if (completedQuests.size === QUESTS_DEF.length) {
       questTracker.classList.remove('hidden');
-      questTrackerTitle.textContent = 'พิชิตครบทุกเควสเมืองราชบุรีแล้ว!';
-      questTrackerDesc.textContent = 'ปั่นเล่นชมเมืองหรือซ้อนท้ายเพื่อนต่อได้ตามสบาย';
+      writeText(questTrackerTitle,'พิชิตครบทุกเควสเมืองราชบุรีแล้ว!');
+      writeText(questTrackerDesc,'ปั่นเล่นชมเมืองหรือซ้อนท้ายเพื่อนต่อได้ตามสบาย');
     } else {
       questTracker.classList.add('hidden');
     }
@@ -607,12 +643,12 @@ function updateQuestTracker() {
   const q = QUESTS_DEF.find((item) => item.id === activeQuestId);
   if (!q) return;
   questTracker.classList.remove('hidden');
-  questTrackerTitle.textContent = q.title;
+  writeText(questTrackerTitle,q.title);
   if (q.type === 'reach') {
     const dist = Math.round(Math.hypot(selfState.x - q.target.x, selfState.z - q.target.z));
-    questTrackerDesc.textContent = `เป้าหมาย: ${q.target.label} (เหลืออีก ${dist} ม.)`;
+    writeText(questTrackerDesc,`เป้าหมาย: ${q.target.label} (เหลืออีก ${dist} ม.)`);
   } else if (q.type === 'collect') {
-    questTrackerDesc.textContent = `เก็บของเล่นความทรงจำแล้ว ${collectedIds.size}/${q.goalCount} ชิ้น`;
+    writeText(questTrackerDesc,`เก็บของเล่นความทรงจำแล้ว ${collectedIds.size}/${q.goalCount} ชิ้น`);
   }
 }
 
@@ -833,7 +869,7 @@ function triggerEmote(text) {
   selfAvatar.showBubble(text, 3.6);
   if (text.includes('กริ๊ง')) musicBox.playBikeBell();
   else musicBox.playEmotePop();
-  net.sendState(selfState, true);
+  if(!net.sendSocial('emote',text)&&net.isOnline)showToast('ส่งท่าทางไม่สำเร็จ · ลองใหม่อีกครั้ง',2400);
 }
 
 document.querySelectorAll('.emote-btn').forEach((btn) => {
@@ -847,7 +883,7 @@ chatForm.addEventListener('submit', (e) => {
   selfState.chat = msg;
   selfAvatar.showBubble(msg, 4.5);
   musicBox.playEmotePop();
-  net.sendState(selfState, true);
+  if(!net.sendSocial('chat',msg)&&net.isOnline){showToast('ส่งข้อความไม่สำเร็จ · ลองอีกครั้งนะครับ',2400);return;}
   chatInput.value = '';
   chatInput.blur();
 });
@@ -1036,7 +1072,7 @@ function openFoodMenu(stall, menu) {
 function tablePreferred(table, stall) {
   // Only prefer dining when the table is genuinely in reach and nearby;
   // don't let a carried meal steal interaction focus from the fish vendor.
-  return !!table && (!stall || table.dist < stall.dist + (heldDish(selfState.held) ? .35 : -.12));
+  return !!table && (!stall || nearbyTableDist < nearbyStallDist + (heldDish(selfState.held) ? .35 : -.12));
 }
 
 function performInteract() {
@@ -1115,14 +1151,27 @@ function moveWithCollision(dx,dz) {
   if(result.blockedZ) vel.z=0;
 }
 
+// This diagnostic is read-only and contains no player names, IDs or chat.
+function getPerf(){
+  return {
+    currentFps:perfStats.currentFps,
+    avgFrameMs:Number(perfStats.avgFrameMs.toFixed(2)),
+    renderScale,minFps:perfStats.minFps===Infinity?0:perfStats.minFps,maxFps:perfStats.maxFps,
+    samples:perfStats.samples.slice(-20),
+    viewport:{width:renderWidth,height:renderHeight,dpr:window.devicePixelRatio||1,
+      drawingWidth:canvas.width,drawingHeight:canvas.height},
+    ...perfMetrics.snapshot(),
+  };
+}
 // Expose safe debug/telemetry handle for automated FPS & route verification
 window.__GAME_DEBUG__ = {
+  getPerf,
   getState: () => ({
     selfState: { ...selfState },
     camera: {...orbitCamera.getState(),actualDistance:cameraDistance,position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},joystick:{active:joy.active,dx:joy.dx,dy:joy.dy}},
     remoteCount: remotePlayers.size,
     avatar:selfAvatar.avatarDetails(),remoteAvatars:[...remotePlayers.values()].map(rp=>rp.avatar.avatarDetails()),
-    netMode:net.mode,
+    netMode:net.mode,onlineCount:net.onlineCount,community:communityV8?.getState()??null,
     nearbyNpc:nearbyNpc?.id??null,
     npcCount:dialogueNpcs.length,
     shop:shop.getState(),
@@ -1135,14 +1184,7 @@ window.__GAME_DEBUG__ = {
     collectedCount: collectedIds.size,
     trackName: musicBox.getCurrentTrackName(),
     musicPlaying: musicBox.isPlaying,
-    perf: {
-      currentFps: perfStats.currentFps,
-      avgFrameMs: Number(perfStats.avgFrameMs.toFixed(2)),
-      renderScale,
-      minFps: perfStats.minFps === Infinity ? 0 : perfStats.minFps,
-      maxFps: perfStats.maxFps,
-      samples: perfStats.samples.slice(-20),
-    },
+    perf:getPerf(),
   }),
   collisionBlocked: (x,z,bike=false) => collision.isBlocked(x,z,bike ? .60 : .45),
   teleportTo: (x, z) => {
@@ -1161,20 +1203,36 @@ window.__GAME_DEBUG__ = {
 // --- Main Loop ---
 const clock = new THREE.Clock();
 let lastZone = '';
-let lastFrameTime = performance.now();
+let lastFrameTime = null;
+let lastDistanceRob=NaN;
+let lastQuestHudAt=-Infinity;
+document.addEventListener('visibilitychange',()=>{
+  // Sleeping tabs are not gameplay hitches, nor inputs to resolution control.
+  lastFrameTime=null;
+  perfStats.framesSinceReport=0;perfStats.lastReportAt=performance.now();
+  slowReports=0;fastReports=0;
+});
+function renderFrame(start){
+  renderer.info.reset();
+  const before=performance.now();
+  renderer.render(scene,camera);
+  const after=performance.now();
+  if(!document.hidden)perfMetrics.recordWork(after-start,after-before,renderer.info);
+}
 
 function tick() {
   requestAnimationFrame(tick);
   const nowPerf = performance.now();
-  const rawFrameMs = nowPerf - lastFrameTime;
-  lastFrameTime = nowPerf;
+  const rawFrameMs=lastFrameTime===null?0:nowPerf-lastFrameTime;
+  lastFrameTime=document.hidden?null:nowPerf;
+  if(!document.hidden)perfMetrics.recordFrame(rawFrameMs);
   const dt = Math.min(0.05, clock.getDelta());
   const lifeDt=document.hidden?0:Math.min(.25,Math.max(0,rawFrameMs*.001));
   const elapsed = clock.elapsedTime;
 
   // Update FPS & frame time telemetry every 500ms
-  perfStats.framesSinceReport++;
-  if (nowPerf - perfStats.lastReportAt >= 500) {
+  if(!document.hidden)perfStats.framesSinceReport++;
+  if (!document.hidden && nowPerf - perfStats.lastReportAt >= 500) {
     const spanMs = nowPerf - perfStats.lastReportAt;
     const fps = Math.round((perfStats.framesSinceReport * 1000) / spanMs);
     const frameMs = spanMs / Math.max(1, perfStats.framesSinceReport);
@@ -1184,8 +1242,9 @@ function tick() {
       perfStats.minFps = Math.min(perfStats.minFps, fps);
       perfStats.maxFps = Math.max(perfStats.maxFps, fps);
       perfStats.samples.push(fps);
+      if(perfStats.samples.length>120)perfStats.samples.shift();
     }
-    fpsBadge.textContent = `FPS: ${fps} (${frameMs.toFixed(1)} ms)`;
+    writeText(fpsBadge,`FPS: ${fps} (${frameMs.toFixed(1)} ms)`);
     // Use a sustained signal rather than reacting to one cold shader frame.
     // Only WebGL resolution changes, never the UI or game simulation.
     if (joined && !document.hidden) {
@@ -1212,7 +1271,7 @@ function tick() {
     // Leave the join postcard on a still city view rather than a forced orbit.
     camera.position.set(10, 9.5, 20);
     camera.lookAt(0, 3.6, 1.5);
-    renderer.render(scene, camera);
+    renderFrame(nowPerf);
     return;
   }
 
@@ -1297,7 +1356,7 @@ function tick() {
     if(selfState.bike){selfState.bike=false;selfAvatar.setBike(false);vel.x=vel.z=0;}
   }
   bathCurrent=bathroomController.update(lifeDt,selfState);
-  if(bathStatus){bathStatus.classList.toggle('hidden',!bathCurrent.busy);if(bathCurrent.busy){if(bathStatusLabel.textContent!==bathCurrent.label)bathStatusLabel.textContent=bathCurrent.label;bathStatusProgress.value=bathCurrent.progress;bathStatusPrivacy.textContent=bathCurrent.private?'มีฉากกั้นและประตูปิดเพื่อความเป็นส่วนตัว':'ทำความสะอาดและออกจากห้องน้ำ';}}
+  if(bathStatus){bathStatus.classList.toggle('hidden',!bathCurrent.busy);if(bathCurrent.busy){if(bathStatusLabel.textContent!==bathCurrent.label)bathStatusLabel.textContent=bathCurrent.label;bathStatusProgress.value=bathCurrent.progress;writeText(bathStatusPrivacy,bathCurrent.private?'มีฉากกั้นและประตูปิดเพื่อความเป็นส่วนตัว':'ทำความสะอาดและออกจากห้องน้ำ');}}
   jobs.update(lifeDt,selfState);
   workEffects.update(jobs.active,lifeDt,selfState);
   const need=life.getState(),urge=Math.max(0,(Math.max(need.bladder,need.bowel)-74)/26);
@@ -1327,10 +1386,10 @@ function tick() {
       const d = Math.hypot(selfState.x - st.x, selfState.z - st.z);
       if (d < bestStallD && d < (st.reach ?? 4.6)) {
         bestStallD = d;
-        closestStall = { ...st, dist: d };
+        closestStall = st;
       }
     }
-    nearbyStall = closestStall;
+    nearbyStall = closestStall;nearbyStallDist=bestStallD;
     shopPrompt=shop.update(selfState);
     nearbyNpc = null;
     let npcDistance=Infinity;
@@ -1350,15 +1409,15 @@ function tick() {
     if (world.diningTables) {
       for (const tb of world.diningTables) {
         const d = Math.hypot(selfState.x - tb.x, selfState.z - tb.z);
-        const occupied = [...remotePlayers.values()].some(rp => rp.avatar.seatedMode
-          && Math.hypot(rp.targetX-tb.seatX,rp.targetZ-tb.seatZ)<.30);
-        if (!occupied && d < bestTableD && d < (tb.reach ?? 2.8)) {
-          bestTableD = d;
-          closestTable = { ...tb, dist: d };
+        if(d>=bestTableD||d>=(tb.reach??2.8))continue;
+        let occupied=false;
+        for(const rp of remotePlayers.values()){
+          if(rp.avatar.seatedMode&&Math.hypot(rp.targetX-tb.seatX,rp.targetZ-tb.seatZ)<.30){occupied=true;break;}
         }
+        if(!occupied){bestTableD=d;closestTable=tb;}
       }
     }
-    nearbyTable = closestTable;
+    nearbyTable = closestTable;nearbyTableDist=bestTableD;
 
     if(jobActionButton){const visible=!!jobs.prompt&&!otherModal();jobActionButton.classList.toggle('hidden',!visible);if(visible){const label=jobs.prompt+' [J]';if(jobActionButton.textContent!==label)jobActionButton.textContent=label;}}
     if(consumePrompt){const dish=heldDish(selfState.held);const show=!!dish&&!otherModal()&&!selfState.bike&&!selfState.riding_on;consumePrompt.classList.toggle('hidden',!show);if(show){const text=(nutritionForDish(dish).kind==='drink'?'ดื่ม ':'กิน ')+dish.label+' [G]';if(consumePrompt.textContent!==text)consumePrompt.textContent=text;}}
@@ -1366,25 +1425,25 @@ function tick() {
       if (otherModal()) {
         interactPrompt.classList.add('hidden');
       } else if(bathroomController.prompt){
-        interactPrompt.textContent=(bathroomController.prompt.startsWith('ใช้')?'กด [E] ':'')+bathroomController.prompt;interactPrompt.classList.remove('hidden');
+        writeText(interactPrompt,(bathroomController.prompt.startsWith('ใช้')?'กด [E] ':'')+bathroomController.prompt);interactPrompt.classList.remove('hidden');
       } else if (shopPrompt) {
-        interactPrompt.textContent=shopPrompt.text;
+        writeText(interactPrompt,shopPrompt.text);
         interactPrompt.classList.remove('hidden');
       } else if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
-        interactPrompt.textContent = 'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง';
+        writeText(interactPrompt,'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง');
         interactPrompt.classList.remove('hidden');
       } else if (selfState.seated) {
-        interactPrompt.textContent = heldDish(selfState.held)
+        writeText(interactPrompt,heldDish(selfState.held)
           ? 'กด [E] กิน/ดื่ม หรือเดินเพื่อลุก'
-          : 'กำลังนั่งพัก · กด [E] หรือเดินเพื่อลุก';
+          : 'กำลังนั่งพัก · กด [E] หรือเดินเพื่อลุก');
         interactPrompt.classList.remove('hidden');
       } else if (tablePreferred(nearbyTable, nearbyStall)) {
-        interactPrompt.textContent = `กด [E] ${heldDish(selfState.held) ? 'นั่งกินอาหาร' : 'นั่งพัก'}ที่${nearbyTable.label}`;
+        writeText(interactPrompt,`กด [E] ${heldDish(selfState.held) ? 'นั่งกินอาหาร' : 'นั่งพัก'}ที่${nearbyTable.label}`);
         interactPrompt.classList.remove('hidden');
       } else if (nearbyStall) {
-        interactPrompt.textContent = menuFor(nearbyStall).length
+        writeText(interactPrompt,menuFor(nearbyStall).length
           ? `กด [E] เปิดเมนู ${nearbyStall.name}`
-          : `กด [E] ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}`;
+          : `กด [E] ซื้อ ${nearbyStall.foodLabel} จาก${nearbyStall.name}`);
         interactPrompt.classList.remove('hidden');
       } else {
         interactPrompt.classList.add('hidden');
@@ -1398,6 +1457,8 @@ function tick() {
       window.__lastMarketStallId = null;
     }
   }
+
+  communityV8?.update(dt);
 
   // Check childhood memory collectibles
   for (const item of world.animated.collectibles) {
@@ -1427,9 +1488,14 @@ function tick() {
     locationLabel.textContent = zone;
   }
   const distRob = world.getDistanceToRobinson(selfState.z);
-  robinsonDistEl.textContent = distRob <= 15 ? 'ถึงโรบินสัน ราชบุรีแล้ว!' : `ถึงโรบินสัน: ${distRob.toLocaleString('th-TH')} ม.`;
+  if(distRob!==lastDistanceRob){
+    lastDistanceRob=distRob;
+    writeText(robinsonDistEl,distRob<=15?'ถึงโรบินสัน ราชบุรีแล้ว!':`ถึงโรบินสัน: ${distRob.toLocaleString('th-TH')} ม.`);
+  }
   checkQuestProgress();
-  updateQuestTracker();
+  // Quest completion still checks every frame. Only the informational HUD
+  // refresh is throttled (event-driven renderQuests still updates immediately).
+  if(nowPerf-lastQuestHudAt>=100){lastQuestHudAt=nowPerf;updateQuestTracker();}
 
   // Broadcast state to open Rust server
   net.sendState(selfState, false);
@@ -1437,6 +1503,7 @@ function tick() {
   // Interpolate remote players & detect nearby bicycle driver for tandem prompt
   nearbyBikeDriver = null;
   let nearestDriverDist = 3.8;
+  let visibleRemotes=0,culledRemotes=0;
   for (const [id, rp] of remotePlayers) {
     if (rp.riding_on && rp.riding_on === net.playerId && selfState.bike) {
       // Remote friend is sitting on OUR bicycle rear rack!
@@ -1446,7 +1513,9 @@ function tick() {
         selfState.z - Math.cos(selfState.rot) * 0.68
       );
       rp.avatar.group.rotation.y = selfState.rot;
+      rp.avatar.group.visible=true;
       rp.avatar.animate(dt, selfState.moving, elapsed);
+      visibleRemotes++;
       continue;
     }
 
@@ -1458,33 +1527,37 @@ function tick() {
     while (rDiff > Math.PI) rDiff -= Math.PI * 2;
     while (rDiff < -Math.PI) rDiff += Math.PI * 2;
     rp.avatar.group.rotation.y += rDiff * Math.min(1, dt * 12);
-    rp.avatar.animate(dt, rp.moving, elapsed);
+    const visible=remoteCouldBeVisible(rp.avatar.group.position.x,rp.avatar.group.position.z,selfState.x,selfState.z,camera.far,camera.aspect,camera.fov);
+    rp.avatar.group.visible=visible;
+    if(visible){rp.avatar.animate(dt,rp.moving,elapsed);visibleRemotes++;}
+    else{rp.avatar.advanceHidden(dt,rp.moving);culledRemotes++;}
 
     if (rp.bike && !selfState.riding_on) {
       const dist = Math.hypot(selfState.x - rp.avatar.group.position.x, selfState.z - rp.avatar.group.position.z);
       if (dist < nearestDriverDist) {
         nearestDriverDist = dist;
-        nearbyBikeDriver = { id, name: rp.name, rp };
+        nearbyBikeDriver = rp;
       }
     }
   }
 
+  perfMetrics.setRemoteCounts(visibleRemotes,culledRemotes);
   // Update Tandem Prompt & Mobile Button highlight
   if (selfState.riding_on) {
     const dr = remotePlayers.get(selfState.riding_on);
-    tandemPrompt.textContent = `กำลังนั่งซ้อนท้าย ${dr ? dr.name : 'เพื่อน'} · กด F หรือ Space เพื่อลง`;
+    writeText(tandemPrompt,`กำลังนั่งซ้อนท้าย ${dr ? dr.name : 'เพื่อน'} · กด F หรือ Space เพื่อลง`);
     tandemPrompt.classList.remove('hidden');
     touchTandem.classList.add('highlight');
-    touchTandem.textContent = 'ลงรถ';
+    writeText(touchTandem,'ลงรถ');
   } else if (nearbyBikeDriver) {
-    tandemPrompt.textContent = `กด F หรือแตะ "ซ้อนท้าย" เพื่อนั่งซ้อนท้าย ${nearbyBikeDriver.name}`;
+    writeText(tandemPrompt,`กด F หรือแตะ "ซ้อนท้าย" เพื่อนั่งซ้อนท้าย ${nearbyBikeDriver.name}`);
     tandemPrompt.classList.remove('hidden');
     touchTandem.classList.add('highlight');
-    touchTandem.textContent = 'ซ้อนท้าย';
+    writeText(touchTandem,'ซ้อนท้าย');
   } else {
     tandemPrompt.classList.add('hidden');
     touchTandem.classList.remove('highlight');
-    touchTandem.textContent = 'ซ้อนท้าย';
+    writeText(touchTandem,'ซ้อนท้าย');
   }
 
   // Anchor the orbit to the avatar each frame. Ease only distance when
@@ -1499,7 +1572,7 @@ function tick() {
   convenience.update(dt,camera,selfState);
   mallLobby.update(dt,selfState,camera);
 
-  renderer.render(scene, camera);
+  renderFrame(nowPerf);
 }
 
 tick();

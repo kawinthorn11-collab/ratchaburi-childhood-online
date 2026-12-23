@@ -59,7 +59,7 @@ function makeLabelSprite(text, isBubble = false) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
   sp.scale.set(isBubble ? 2.8 : 2.3, isBubble ? 0.88 : 0.52, 1);
   sp.visible = !!text;
-  return { sprite: sp, canvas, ctx, tex };
+  return { sprite: sp, canvas, ctx, tex, text };
 }
 
 // Cute, expressive, smooth stylized character that harmonizes with the realistic bright world
@@ -73,6 +73,9 @@ export class PixelCharacter {
     this.seatedMode = false;
     this.heldItem = '';
     this.bubbleTimer = 0;
+    this.lifePose={urge:0,action:null,progress:0};
+    this.softPose={};
+    this.heldOwnedGeometry=new Set();this.heldOwnedMaterials=new Set();
 
     // Soft ground shadow
     const shadow = new THREE.Mesh(
@@ -248,7 +251,7 @@ export class PixelCharacter {
     this.bubbleLabel.sprite.position.set(0, 3.05, 0);
     this.group.add(this.bubbleLabel.sprite);
     this.ownedGeometry=new Set();this.ownedMaterials=new Set();
-    this.group.traverse(o=>{if(o.geometry)this.ownedGeometry.add(o.geometry);if(o.material)this.ownedMaterials.add(o.material);});
+    this.group.traverse(o=>{if(o.geometry&&!o.isSprite)this.ownedGeometry.add(o.geometry);if(o.material)this.ownedMaterials.add(o.material);});
     this.legacyRigChildren=[...this.rig.children];
     this.legacyArmMeshes=[...this.leftArm.children,...this.rightArm.children].filter(o=>o!==this.heldGroup&&o!==this.utensil);
     this.softAvatar=null;this.appearanceShirt=shirt;this.avatarGeneration=0;this.disposed=false;
@@ -262,8 +265,7 @@ export class PixelCharacter {
       if(this.disposed||generation!==this.avatarGeneration)return;
       const visual=createSoftAnimeAvatar(template,gender);
       if(this.softAvatar){this.rightArm.add(this.heldGroup,this.utensil);this.softAvatar.dispose();}
-      for(const o of this.legacyRigChildren)if(o!==this.leftArm&&o!==this.rightArm)o.visible=false;
-      for(const o of this.legacyArmMeshes)o.visible=false;
+      this.retireLegacyMeshes();
       this.softAvatar=visual;this.rig.add(visual.root);
       visual.setShirt(this.appearanceShirt);
       visual.handAnchor.add(this.heldGroup);visual.utensilAnchor.add(this.utensil);
@@ -271,10 +273,34 @@ export class PixelCharacter {
       this.nameLabel.sprite.position.y=1.99;this.nameLabel.sprite.scale.set(1.55,.36,1);this.bubbleLabel.sprite.position.y=2.54;this.bubbleLabel.sprite.scale.set(2.1,.66,1);
     }).catch(()=>{/* Keep the existing or legacy avatar if an asset fails to load. */});
   }
+  retireLegacyMeshes() {
+    if(!this.legacyRigChildren.length)return;
+    const geometries=new Set(),materials=new Set();
+    const retire=o=>{
+      o.traverse(node=>{
+        if(node.geometry&&this.ownedGeometry.delete(node.geometry))geometries.add(node.geometry);
+        if(node.material&&this.ownedMaterials.delete(node.material))materials.add(node.material);
+      });
+      o.removeFromParent();
+    };
+    for(const o of this.legacyRigChildren){
+      if(o===this.leftArm||o===this.rightArm)continue;
+      if(o===this.leftLeg||o===this.rightLeg){for(const mesh of [...o.children])retire(mesh);}
+      else retire(o);
+    }
+    for(const o of this.legacyArmMeshes)retire(o);
+    for(const g of geometries)g.dispose();
+    for(const m of materials)m.dispose();
+    this.legacyRigChildren.length=0;this.legacyArmMeshes.length=0;
+    this.shirtMat=null;
+  }
   dispose() {
+    if(this.disposed)return;
     this.disposed=true;this.avatarGeneration++;
+    this.clearHeldProps();
     if(this.softAvatar){this.rightArm.add(this.heldGroup,this.utensil);this.softAvatar.dispose();this.softAvatar=null;}
     this.nameLabel.tex.dispose();this.bubbleLabel.tex.dispose();for(const g of this.ownedGeometry)g.dispose();for(const m of this.ownedMaterials)m.dispose();
+    this.ownedGeometry.clear();this.ownedMaterials.clear();
   }
   avatarDetails() {
     return {gender:this.avatarGender,loadedGender:this.softAvatar?.gender??null,ready:!!this.softAvatar,triangles:this.softAvatar?.triangles??0,drawCalls:this.softAvatar?.drawCalls??0,pose:this.bikeMode?'bike':this.passengerMode?'passenger':this.seatedMode?'seated':this.lifePose?.action||'standing'};
@@ -371,9 +397,10 @@ export class PixelCharacter {
   }
 
   setAppearance(name, shirt) {
-    if (shirt) {this.shirtMat.color.set(shirt);this.appearanceShirt=shirt;this.softAvatar?.setShirt(shirt);}
-    if (name) {
+    if (shirt&&shirt!==this.appearanceShirt) {this.shirtMat?.color.set(shirt);this.appearanceShirt=shirt;this.softAvatar?.setShirt(shirt);}
+    if (name&&name!==this.nameLabel.text) {
       drawLabel(this.nameLabel.ctx, this.nameLabel.canvas.width, this.nameLabel.canvas.height, name, false);
+      this.nameLabel.text=name;
       this.nameLabel.tex.needsUpdate = true;
       this.nameLabel.sprite.visible = true;
     }
@@ -390,12 +417,14 @@ export class PixelCharacter {
     if (this.passengerMode) {
       this.bikeMode = false;
       this.bikeGroup.visible = false;
-      this.seatedMode = false;
+      if(this.seatedMode){this.seatedMode=false;this.updateDiningVisibility();}
     }
   }
 
   setSeated(enabled) {
-    this.seatedMode = !!enabled;
+    const next=!!enabled;
+    if(next===this.seatedMode&&(!next||!this.bikeMode&&!this.passengerMode))return;
+    this.seatedMode = next;
     this.updateDiningVisibility();
     if (this.seatedMode) {
       this.bikeMode = false;
@@ -415,13 +444,28 @@ export class PixelCharacter {
     this.dining = table || null;
   }
 
+  clearHeldProps() {
+    // Food props share a small geometry/material cache with the world. Only
+    // dispose allocations owned by this specific avatar (bucket, jar, bag).
+    this.mealGroup.clear();this.heldGroup.clear();
+    for(const g of this.heldOwnedGeometry)g.dispose();
+    for(const m of this.heldOwnedMaterials)m.dispose();
+    this.heldOwnedGeometry.clear();this.heldOwnedMaterials.clear();
+  }
+
+  ownHeldProps(){
+    this.heldGroup.traverse(o=>{
+      if(o.geometry)this.heldOwnedGeometry.add(o.geometry);
+      if(o.material)this.heldOwnedMaterials.add(o.material);
+    });
+  }
+
   setHeldItem(itemType) {
     const next = itemType || '';
     if (this.heldItem === next) return;
     this.heldItem = next;
-    this.mealGroup.clear();
+    this.clearHeldProps();
     this.updateDiningVisibility();
-    this.heldGroup.clear();
     if (!next) return;
     if (next === 'fishbucket') {
       const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.22, 14), new THREE.MeshStandardMaterial({ color: 0x8fd3f0, transparent: true, opacity: 0.6 }));
@@ -429,6 +473,7 @@ export class PixelCharacter {
       fish.scale.set(2, 0.8, 0.8);
       tub.position.y = fish.position.y = -0.1;
       this.heldGroup.add(tub, fish);
+      this.ownHeldProps();
       return;
     }
     const selectedFood = heldDish(next);
@@ -464,12 +509,16 @@ export class PixelCharacter {
       top.position.y = 0.11;
       this.heldGroup.add(bag, top);
     }
+    this.ownHeldProps();
   }
 
   showBubble(text, duration = 4.2) {
     if (!text) return;
-    drawLabel(this.bubbleLabel.ctx, this.bubbleLabel.canvas.width, this.bubbleLabel.canvas.height, text, true);
-    this.bubbleLabel.tex.needsUpdate = true;
+    if(text!==this.bubbleLabel.text){
+      drawLabel(this.bubbleLabel.ctx, this.bubbleLabel.canvas.width, this.bubbleLabel.canvas.height, text, true);
+      this.bubbleLabel.text=text;
+      this.bubbleLabel.tex.needsUpdate = true;
+    }
     this.bubbleLabel.sprite.visible = true;
     this.bubbleTimer = duration;
   }
@@ -477,7 +526,7 @@ export class PixelCharacter {
   // Normalized state supplied by the life controller; bathroom occlusion is owned by the scene.
   setLifePose({ urge = 0, action = null, progress = 0 } = {}) {
     const unit = n => Number.isFinite(n) ? THREE.MathUtils.clamp(n, 0, 1) : 0;
-    this.lifePose = { urge: unit(urge), action, progress: unit(progress) };
+    this.lifePose.urge=unit(urge);this.lifePose.action=action;this.lifePose.progress=unit(progress);
   }
 
   applyLifePose(moving, elapsed) {
@@ -612,7 +661,30 @@ export class PixelCharacter {
     if(this.bikeMode)for(let i=0;i<this.pedals.length;i++){
       const a=this.walkPhase+i*Math.PI;this.pedals[i].crank.rotation.x=-a;this.pedals[i].pedal.rotation.x=a;
     }
-    this.softAvatar?.pose({leftArm:this.leftArm.rotation,rightArm:this.rightArm.rotation,leftLeg:this.leftLeg.rotation,rightLeg:this.rightLeg.rotation,moving,bike:this.bikeMode,passenger:this.passengerMode,seated:this.seatedMode,held:!!this.heldItem,eating:this.mealGroup.visible,action:this.lifePose?.action,progress:this.lifePose?.progress,phase:this.walkPhase,elapsed});
+    if(this.softAvatar){
+      const p=this.softPose;
+      p.leftArm=this.leftArm.rotation;p.rightArm=this.rightArm.rotation;
+      p.leftLeg=this.leftLeg.rotation;p.rightLeg=this.rightLeg.rotation;
+      p.moving=moving;p.bike=this.bikeMode;p.passenger=this.passengerMode;p.seated=this.seatedMode;
+      p.held=!!this.heldItem;p.eating=this.mealGroup.visible;p.action=this.lifePose.action;
+      p.progress=this.lifePose.progress;p.phase=this.walkPhase;p.elapsed=elapsed;
+      this.softAvatar.pose(p);
+    }
+    this.advanceBubble(dt);
+  }
+
+  // No renderable pose work while the remote is beyond the camera's maximum
+  // range. Continue the animation phase and bubble lifetime for re-entry.
+  advanceHidden(dt,moving){
+    if(moving&&!this.seatedMode&&!this.passengerMode){
+      this.walkPhase+=dt*(this.bikeMode?13:10);
+      if(this.bikeMode){this.frontWheel.rotation.x+=dt*12;this.backWheel.rotation.x+=dt*12;}
+    }
+    this.lastYaw=this.group.rotation.y;
+    this.advanceBubble(dt);
+  }
+
+  advanceBubble(dt){
 
 
     if (this.bubbleTimer > 0) {

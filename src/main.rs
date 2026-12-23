@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -7,9 +7,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod npc_ai;
+mod realtime_v8;
+mod community_v8;
+use realtime_v8::{Outbox, FlatMessage, STATS};
 
 const MAX_CONNECTIONS: usize = 96;
 const MAX_PLAYERS: usize = 32;
@@ -19,7 +22,7 @@ impl Drop for ConnectionGuard { fn drop(&mut self) { ACTIVE_CONNECTIONS.fetch_su
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct PlayerState {
     id: u64,
     name: String,
@@ -64,13 +67,22 @@ impl PlayerState {
 }
 
 struct ClientConn {
-    stream: TcpStream,
+    outbox: Arc<Outbox>,
     player: PlayerState,
+    revision: u64,
+    protocol: u8,
+    visible: HashSet<u64>,
+    seen_revisions: HashMap<u64, u64>,
+    seen_online: usize,
+    last_legacy_chat: String,
+    last_legacy_emote: String,
 }
 
 struct WorldState {
     clients: HashMap<u64, ClientConn>,
     next_id: AtomicU64,
+    next_event: u64,
+    community: community_v8::CommunityState,
 }
 
 impl WorldState {
@@ -78,6 +90,29 @@ impl WorldState {
         Self {
             clients: HashMap::new(),
             next_id: AtomicU64::new(1),
+            next_event: 1,
+            community: community_v8::CommunityState::new(),
+        }
+    }
+    fn community_peers(&self)->community_v8::Peers {
+        self.clients.iter().map(|(&id,c)|(id,community_v8::Peer{
+            name:c.player.name.clone(),x:c.player.x,z:c.player.z
+        })).collect()
+    }
+    fn community_disconnect(&mut self,id:u64) {
+        let peers=self.community_peers();
+        for d in self.community.disconnect(id,&peers) { self.send_reliable(d.to,d.json); }
+    }
+    /// All delivery methods are bounded queue operations. No network IO under world lock.
+    fn send_reliable(&self, id:u64, text:String) -> bool {
+        self.clients.get(&id).is_some_and(|c| c.outbox.reliable_text(text))
+    }
+    fn broadcast_reliable(&self, text:String) {
+        for c in self.clients.values() {c.outbox.reliable_text(text.clone());}
+    }
+    fn nearby_reliable(&self, id:u64, text:String) {
+        for (&other,c) in &self.clients {
+            if other==id || c.visible.contains(&id) {c.outbox.reliable_text(text.clone());}
         }
     }
 }
@@ -91,6 +126,7 @@ fn main() {
 
     let listener = TcpListener::bind(&addr).expect("Failed to bind TCP listener");
     let world = Arc::new(Mutex::new(WorldState::new()));
+    realtime_v8::start_tick(Arc::clone(&world));
 
     println!("============================================================");
     println!("  วันวานริมแม่กลอง · Ratchaburi 2014 (Rust Multiplayer Server)");
@@ -124,6 +160,7 @@ fn main() {
 
 fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, static_root: PathBuf) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let mut header_buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
     let header_deadline = std::time::Instant::now() + Duration::from_secs(15);
@@ -172,7 +209,7 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
             }
             let name = k.trim().to_ascii_lowercase();
             if headers.insert(name.clone(), v.trim().to_string()).is_some()
-                && matches!(name.as_str(), "host" | "origin" | "sec-fetch-site" | "content-length" | "content-type" | "transfer-encoding")
+                && matches!(name.as_str(), "host" | "origin" | "sec-fetch-site" | "content-length" | "content-type" | "transfer-encoding" | "sec-websocket-key" | "sec-websocket-version" | "connection" | "upgrade")
             {
                 invalid_npc_header = true;
             }
@@ -186,23 +223,22 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
         return;
     }
 
-    if path_only == "/ws"
-        && headers
-            .get("upgrade")
-            .map(|v| v.eq_ignore_ascii_case("websocket"))
-            .unwrap_or(false)
-    {
-        if let Some(ws_key) = headers.get("sec-websocket-key") {
-            let accept = compute_ws_accept(ws_key);
-            let response = format!(
-                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
-                accept
-            );
-            if stream.write_all(response.as_bytes()).is_ok() {
-                let _ = stream.set_read_timeout(None);
-                let _ = stream.set_nodelay(true);
-                handle_websocket(stream, world);
-            }
+    if path_only == "/ws" {
+        if invalid_npc_header || method!="GET" || !realtime_v8::valid_upgrade(&headers) {
+            send_http_response(&mut stream,"400 Bad Request","text/plain",b"Invalid WebSocket upgrade");
+            return;
+        }
+        if !realtime_v8::valid_origin(&headers) {
+            send_http_response(&mut stream,"403 Forbidden","text/plain",b"Origin not allowed");
+            return;
+        }
+        let ws_key=&headers["sec-websocket-key"];
+        let accept=compute_ws_accept(ws_key);
+        let response=format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",accept);
+        if stream.write_all(response.as_bytes()).is_ok() {
+            let _=stream.set_read_timeout(Some(Duration::from_secs(65)));
+            let _=stream.set_nodelay(true);
+            realtime_v8::handle_websocket(stream,world);
         }
         return;
     }
@@ -219,7 +255,7 @@ fn handle_connection(mut stream: TcpStream, world: Arc<Mutex<WorldState>>, stati
 
     if path_only == "/health" {
         let count = world.lock().map(|w| w.clients.len()).unwrap_or(0);
-        let body = format!("{{\"status\":\"ok\",\"online\":{}}}", count);
+        let body = format!("{{\"status\":\"ok\",\"online\":{},\"net\":{}}}", count, STATS.json());
         send_http_response(
             &mut stream,
             "200 OK",
@@ -318,250 +354,26 @@ fn guess_mime(path: &Path) -> &'static str {
     }
 }
 
-fn handle_websocket(mut read_stream: TcpStream, world: Arc<Mutex<WorldState>>) {
-    let write_stream = match read_stream.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
+// Community command hook: caller has already validated bounded JSON and message rate.
+fn process_community_message(player_id:u64,msg:&FlatMessage,world:&Arc<Mutex<WorldState>>) {
+    use community_v8::Action;
+    let target=||msg.number("target").filter(|n|*n>=1.0&&*n<=9_007_199_254_740_991.0&&n.fract()==0.0).map(|n|n as u64);
+    let action=match msg.string("kind") {
+        Some("status")=>Some(Action::Status),
+        Some("cleanup")=>msg.string("point").filter(|p|p.len()<=32).map(|p|Action::Cleanup(p.to_owned())),
+        Some("invite")=>target().map(Action::Invite),
+        Some("invite_accept")=>target().map(Action::InviteAccept),
+        Some("invite_decline")=>target().map(Action::InviteDecline),
+        Some("party_leave")=>Some(Action::PartyLeave),
+        _=>None
     };
-
-    let player_id = {
-        let mut w = world.lock().unwrap();
-        if w.clients.len() >= MAX_PLAYERS {
-            let mut out=write_stream;
-            let payload=[0x03,0xf5]; // WS close status 1013: Try Again Later.
-            let _=send_ws_frame(&mut out,0x8,&payload);
-            return;
-        }
-        let id = w.next_id.fetch_add(1, Ordering::Relaxed);
-        let spawn_angle = (id as f64) * 1.4;
-        let player = PlayerState {
-            id,
-            name: format!("เด็กเมืองโอ่ง #{}", id),
-            shirt: "#f4f0e6".to_string(),
-            gender: "male".to_string(),
-            x: spawn_angle.cos() * 3.2,
-            y: 0.0,
-            z: 6.5 + spawn_angle.sin() * 2.4,
-            rot: 0.0,
-            moving: false,
-            bike: false,
-            riding_on: 0,
-            held: String::new(),
-            seated: false,
-            emote: String::new(),
-            chat: String::new(),
-            collected: 0,
-        };
-
-        let existing: Vec<String> = w.clients.values().map(|c| c.player.to_json()).collect();
-        let welcome_msg = format!(
-            "{{\"type\":\"welcome\",\"id\":{},\"self\":{},\"players\":[{}],\"serverTime\":{}}}",
-            id,
-            player.to_json(),
-            existing.join(","),
-            unix_ms()
-        );
-
-        let mut ws_out = write_stream;
-        let _ = send_ws_text(&mut ws_out, &welcome_msg);
-
-        let join_msg = format!("{{\"type\":\"player_join\",\"player\":{}}}", player.to_json());
-        for (_, client) in w.clients.iter_mut() {
-            let _ = send_ws_text(&mut client.stream, &join_msg);
-        }
-
-        w.clients.insert(
-            id,
-            ClientConn {
-                stream: ws_out,
-                player,
-            },
-        );
-        println!(
-            "[ws] player #{} connected (online: {})",
-            id,
-            w.clients.len()
-        );
-        id
-    };
-
-    let mut rate_window=Instant::now();
-    let mut messages=0u16;
-    loop {
-        match read_ws_frame(&mut read_stream) {
-            Ok(Some((opcode, payload))) => match opcode {
-                0x1 => {
-                    if rate_window.elapsed()>=Duration::from_secs(1) {rate_window=Instant::now();messages=0;}
-                    messages+=1;
-                    if messages>60 {break;}
-                    if messages>35 {continue;}
-                    if let Ok(text) = String::from_utf8(payload) {
-                        process_client_message(player_id, &text, &world);
-                    }
-                }
-                0x8 => break, // Close
-                0x9 => {
-                    // Ping -> Pong
-                    if let Ok(mut w) = world.lock() {
-                        if let Some(c) = w.clients.get_mut(&player_id) {
-                            let _ = send_ws_frame(&mut c.stream, 0xA, &payload);
-                        }
-                    }
-                }
-                _ => {}
-            },
-            Ok(None) => continue,
-            Err(_) => break,
-        }
-    }
-
-    // Cleanup on disconnect
-    if let Ok(mut w) = world.lock() {
-        w.clients.remove(&player_id);
-        let leave_msg = format!("{{\"type\":\"player_leave\",\"id\":{}}}", player_id);
-        for (_, client) in w.clients.iter_mut() {
-            let _ = send_ws_text(&mut client.stream, &leave_msg);
-        }
-        println!(
-            "[ws] player #{} disconnected (online: {})",
-            player_id,
-            w.clients.len()
-        );
+    let Some(action)=action else{return;};
+    let Ok(mut w)=world.lock() else{return;};
+    let peers=w.community_peers();
+    for d in w.community.apply(player_id,action,unix_ms().min(u64::MAX as u128) as u64,&peers) {
+        w.send_reliable(d.to,d.json);
     }
 }
-
-fn process_client_message(player_id: u64, msg: &str, world: &Arc<Mutex<WorldState>>) {
-    let msg_type = extract_json_string(msg, "type").unwrap_or_default();
-    if msg_type != "state" && msg_type != "join" && msg_type != "emote" && msg_type != "chat" {
-        return;
-    }
-
-    let mut w = match world.lock() {
-        Ok(lock) => lock,
-        Err(_) => return,
-    };
-
-    let updated_json = {
-        let client = match w.clients.get_mut(&player_id) {
-            Some(c) => c,
-            None => return,
-        };
-
-        if let Some(name) = extract_json_string(msg, "name") {
-            let trimmed: String = name.trim().chars().take(18).collect();
-            if !trimmed.is_empty() {
-                client.player.name = trimmed;
-            }
-        }
-        if let Some(shirt) = extract_json_string(msg, "shirt") {
-            let trimmed: String = shirt.trim().chars().take(16).collect();
-            if trimmed.starts_with('#') {
-                client.player.shirt = trimmed;
-            }
-        }
-        if let Some(gender) = extract_json_string(msg, "gender") {
-            if gender == "male" || gender == "female" {
-                client.player.gender = gender;
-            }
-        }
-        if let Some(x) = extract_json_f64(msg, "x") {
-            client.player.x = x.clamp(-1500.0, 1500.0);
-        }
-        if let Some(y) = extract_json_f64(msg, "y") {
-            client.player.y = y.clamp(-2.0, 15.0);
-        }
-        if let Some(z) = extract_json_f64(msg, "z") {
-            client.player.z = z.clamp(-1500.0, 1500.0);
-        }
-        if let Some(rot) = extract_json_f64(msg, "rot") {
-            client.player.rot = rot;
-        }
-        if let Some(moving) = extract_json_bool(msg, "moving") {
-            client.player.moving = moving;
-        }
-        if let Some(bike) = extract_json_bool(msg, "bike") {
-            client.player.bike = bike;
-        }
-        if let Some(riding_on) = extract_json_f64(msg, "riding_on") {
-            client.player.riding_on = riding_on.max(0.0) as u64;
-        }
-        if let Some(held) = extract_json_string(msg, "held") {
-            client.player.held = held.chars().take(16).collect();
-        }
-        if let Some(seated) = extract_json_bool(msg, "seated") {
-            client.player.seated = seated;
-        }
-        if let Some(collected) = extract_json_f64(msg, "collected") {
-            client.player.collected = collected.clamp(0.0, 99.0) as u32;
-        }
-        if let Some(emote) = extract_json_string(msg, "emote") {
-            client.player.emote = emote.chars().take(16).collect();
-        }
-        if let Some(chat) = extract_json_string(msg, "chat") {
-            client.player.chat = chat.trim().chars().take(48).collect();
-        }
-
-        client.player.to_json()
-    };
-
-    let broadcast = format!(
-        "{{\"type\":\"player_state\",\"player\":{}}}",
-        updated_json
-    );
-    for (&other_id, other_client) in w.clients.iter_mut() {
-        if other_id != player_id {
-            let _ = send_ws_text(&mut other_client.stream, &broadcast);
-        }
-    }
-}
-
-fn read_ws_frame(stream: &mut TcpStream) -> std::io::Result<Option<(u8, Vec<u8>)>> {
-    let mut head = [0u8; 2];
-    stream.read_exact(&mut head)?;
-
-    let opcode = head[0] & 0x0F;
-    let masked = (head[1] & 0x80) != 0;
-    let mut payload_len = (head[1] & 0x7F) as usize;
-
-    if payload_len == 126 {
-        let mut ext = [0u8; 2];
-        stream.read_exact(&mut ext)?;
-        payload_len = u16::from_be_bytes(ext) as usize;
-    } else if payload_len == 127 {
-        let mut ext = [0u8; 8];
-        stream.read_exact(&mut ext)?;
-        payload_len = u64::from_be_bytes(ext) as usize;
-    }
-
-    if !masked || payload_len > 65536 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "Frame too large",
-        ));
-    }
-
-    let mut mask_key = [0u8; 4];
-    if masked {
-        stream.read_exact(&mut mask_key)?;
-    }
-
-    let mut payload = vec![0u8; payload_len];
-    if payload_len > 0 {
-        stream.read_exact(&mut payload)?;
-        if masked {
-            for (i, byte) in payload.iter_mut().enumerate() {
-                *byte ^= mask_key[i % 4];
-            }
-        }
-    }
-
-    Ok(Some((opcode, payload)))
-}
-
-fn send_ws_text(stream: &mut TcpStream, text: &str) -> std::io::Result<()> {
-    send_ws_frame(stream, 0x1, text.as_bytes())
-}
-
 fn send_ws_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
     let mut frame = Vec::with_capacity(payload.len() + 10);
     frame.push(0x80 | (opcode & 0x0F));
@@ -691,68 +503,6 @@ fn json_escape(s: &str) -> String {
         }
     }
     out
-}
-
-fn find_json_value_start<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let pattern = format!("\"{}\"", key);
-    let idx = json.find(&pattern)?;
-    let rest = &json[idx + pattern.len()..];
-    let colon = rest.find(':')?;
-    Some(rest[colon + 1..].trim_start())
-}
-
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let val = find_json_value_start(json, key)?;
-    if !val.starts_with('"') {
-        return None;
-    }
-    let mut out = String::new();
-    let mut chars = val[1..].chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                if let Some(esc) = chars.next() {
-                    match esc {
-                        '"' => out.push('"'),
-                        '\\' => out.push('\\'),
-                        'n' => out.push('\n'),
-                        't' => out.push('\t'),
-                        'u' => {
-                            let hex: String = chars.by_ref().take(4).collect();
-                            if let Ok(code) = u32::from_str_radix(&hex, 16) {
-                                if let Some(ch) = char::from_u32(code) {
-                                    out.push(ch);
-                                }
-                            }
-                        }
-                        other => out.push(other),
-                    }
-                }
-            }
-            '"' => return Some(out),
-            other => out.push(other),
-        }
-    }
-    None
-}
-
-fn extract_json_f64(json: &str, key: &str) -> Option<f64> {
-    let val = find_json_value_start(json, key)?;
-    let end = val
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'))
-        .unwrap_or(val.len());
-    val[..end].parse::<f64>().ok().filter(|n|n.is_finite())
-}
-
-fn extract_json_bool(json: &str, key: &str) -> Option<bool> {
-    let val = find_json_value_start(json, key)?;
-    if val.starts_with("true") {
-        Some(true)
-    } else if val.starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
 }
 
 fn unix_ms() -> u128 {

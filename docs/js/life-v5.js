@@ -124,6 +124,7 @@ const HUD_CSS = `
 [data-life-hud] .life-top {display:flex;align-items:center;gap:5px;justify-content:space-between;margin-bottom:5px}
 [data-life-hud] .life-wallet {font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;
   font-variant-numeric:tabular-nums;color:#3d654c;white-space:nowrap}
+[data-life-hud] .life-wallet::after {content:" · ในเครื่อง";font-size:9px;color:#65765c;font-weight:600}
 [data-life-hud] .life-quick {display:flex;gap:3px;align-items:center}
 [data-life-hud] :is(button,select) {font:inherit;font-size:11px;height:28px;background:#e8edd9;color:#385540;
   border:1px solid #c9d6b7;border-radius:9px;padding:0 5px;cursor:pointer}
@@ -170,7 +171,7 @@ export function createLifeHud({ life, onNotice, onGender, onShowJobs, onInventor
   document.head.append(style);
   root.innerHTML = `
     <div class="life-top">
-      <span class="life-wallet" aria-label="เงินในกระเป๋า"></span>
+      <span class="life-wallet" title="เงินทดลองบนเบราว์เซอร์นี้ ไม่ใช่กระเป๋าออนไลน์และไม่สามารถเทรด" aria-label="เงินในกระเป๋าเครื่องนี้"></span>
       <div class="life-quick">
         <label><select aria-label="เลือกเพศตัวละคร"><option value="male">ชาย</option><option value="female">หญิง</option></select></label>
         <button type="button" data-life-jobs aria-label="เปิดกระดานงานพาร์ตไทม์">หางาน</button>
@@ -246,7 +247,7 @@ export function createLifeHud({ life, onNotice, onGender, onShowJobs, onInventor
     if (lastWallet !== state.balanceSatang) {
       lastWallet = state.balanceSatang;
       wallet.textContent = '฿' + baht.format(lastWallet / 100);
-      wallet.setAttribute('aria-label', 'เงินในกระเป๋า ' + baht.format(lastWallet / 100) + ' บาท');
+      wallet.setAttribute('aria-label', 'เงินในกระเป๋าเครื่องนี้ ' + baht.format(lastWallet / 100) + ' บาท (ไม่ใช่เงินออนไลน์)');
     }
     if (gender.value !== state.gender) gender.value = state.gender;
     if (warn) {

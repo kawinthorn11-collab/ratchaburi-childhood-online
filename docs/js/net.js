@@ -4,6 +4,23 @@ const WELCOME_TIMEOUT = 15000;
 const LOCAL_STALE_MS = 15000;
 const LOCAL_CHANNEL = 'ratchaburi-2014-local-sync-v2';
 const STORAGE_KEY = 'ratchaburi_ws_url';
+const STATE_INTERVAL_MS = 100;
+const HEARTBEAT_MS = 5000;
+const MAX_BUFFERED_BYTES = 64 * 1024;
+const MAX_RELIABLE_QUEUE = 32;
+const MAX_PACKET_BYTES = 4096;
+const STATE_KEYS = ['name','shirt','gender','x','y','z','rot','moving','bike','riding_on','held','seated','collected'];
+
+function movementState(state,protocol) {
+  const result={};
+  for (const key of STATE_KEYS) {
+    const value=state[key];
+    if (typeof value==='number' && Number.isFinite(value)) result[key]=Math.round(value*1000)/1000;
+    else if (typeof value==='string'||typeof value==='boolean') result[key]=value;
+  }
+  if (protocol>=2) result.protocol=2;
+  return result;
+}
 
 function wsAddress(value) {
   if (typeof value !== 'string' || !value.trim()) return '';
@@ -24,6 +41,12 @@ export class MultiplayerClient {
     this.mode = 'connecting'; // connecting | ws (welcomed) | local (this browser only) | offline
     this.playerId = null;
     this.lastSentAt = -Infinity;
+    this.lastStateKey = null;
+    this.lastStateCheckAt=-Infinity;
+    this.protocol = 0;
+    this.globalOnline = null;
+    this.pendingReliable=[];
+    this.eventSerial=0;
     this.wsUrl = this._resolveWsUrl();
     this.localId = 100000 + Math.floor(Math.random() * 2100000000);
     this.localSelfState = null;
@@ -43,6 +66,14 @@ export class MultiplayerClient {
   }
 
   get isOnline() { return this.mode === 'ws'; }
+  get onlineCount() { return this.mode==='ws'&&this.globalOnline!==null ? this.globalOnline : 1+this.peers.size; }
+  _presence(count) {
+    if (!Number.isSafeInteger(count)||count<1) return;
+    if (this.globalOnline===count) return;
+    this.globalOnline=count;
+    this.cb.onPresence?.(count);
+    this.cb.onOnlineCount?.(count);
+  }
 
   _defaultWsUrl() {
     const { protocol, hostname, host } = window.location;
@@ -108,6 +139,15 @@ export class MultiplayerClient {
     const hadSession=this.playerId!==null;
     this.peers.clear();
     this.playerId=null;
+    this.protocol=0;
+    this.globalOnline=null;
+    this.lastStateKey=null;
+    this.lastStateCheckAt=-Infinity;
+    this.lastSentAt=-Infinity;
+    if(this.pendingReliable.length){
+      this.cb.onSendRejected?.({reason:'disconnect',count:this.pendingReliable.length});
+      this.pendingReliable.length=0;
+    }
     if (this.localSelfState?.riding_on) this.localSelfState={...this.localSelfState,riding_on:0};
     for (const id of peerIds) this.cb.onPlayerLeave?.(id);
     if (hadSession || peerIds.length) this.cb.onDisconnect?.({mode:previousMode,peerIds});
@@ -174,15 +214,27 @@ export class MultiplayerClient {
         window.clearTimeout(this.welcomeTimer);
         this.welcomeTimer=null;
         this.playerId=data.id;
+        this.protocol=data.protocol===2?2:1;
+        this.globalOnline=null;
         const roster = data.players.filter(player => validId(player?.id) && player.id!==this.playerId);
         for (const player of roster) this.peers.set(player.id,0);
         this._status('ws','เชื่อมต่อเซิร์ฟเวอร์รวมแล้ว · เล่นกับผู้เล่นจากเครื่องอื่นได้');
+        this._presence(validId(data.online)?data.online:1+roster.length);
+        // Negotiate v2 before callbacks may issue community or social commands.
+        if(this.protocol>=2)this.sendState(this.localSelfState||{},true);
         this.cb.onWelcome?.(this.playerId,roster);
-        if (this.localSelfState) this.sendState(this.localSelfState,true);
+        if (this.protocol<2&&this.localSelfState) this.sendState(this.localSelfState,true);
         return;
       }
       if (data.type==='player_state' || data.type==='player_join') this._peer(data.player);
-      else if (data.type==='player_leave') this._leave(data.id);
+      else if (data.type==='player_leave') this._leave(data.id,data.reason);
+      else if (data.type==='snapshot' && Array.isArray(data.players)) {
+        for (const player of data.players) this._peer(player);
+      }
+      else if (data.type==='online_count') this._presence(data.online);
+      else if (data.type==='player_event') this._playerEvent(data);
+      else if (data.type==='community_event') this.cb.onCommunityEvent?.(data);
+      else if (data.type==='event_rejected') this.cb.onSendRejected?.({reason:data.reason||'server_rejected'});
     });
     ws.addEventListener('close',fail);
     ws.addEventListener('error',fail);
@@ -204,12 +256,22 @@ export class MultiplayerClient {
 
   _peer(player) {
     if (!validId(player?.id) || player.id===this.playerId) return;
+    const fresh=!this.peers.has(player.id);
     this.peers.set(player.id,performance.now());
     this.cb.onPlayerUpdate?.(player);
+    if(fresh&&(this.mode==='local'||this.protocol<2)) this._presence(1+this.peers.size);
   }
 
-  _leave(id) {
-    if (this.peers.delete(id)) this.cb.onPlayerLeave?.(id);
+  _leave(id,reason) {
+    if (this.peers.delete(id)){
+      this.cb.onPlayerLeave?.(id,reason?{reason}:undefined);
+      if(this.mode==='local'||this.protocol<2)this._presence(1+this.peers.size);
+    }
+  }
+
+  _playerEvent(data){
+    if(!validId(data?.id)||data.id===this.playerId||!this.peers.has(data.id)||!['chat','emote'].includes(data.kind)||typeof data.text!=='string')return;
+    this.cb.onPlayerEvent?.({id:data.id,kind:data.kind,text:data.text,eventId:data.eventId});
   }
 
   _startLocal(generation) {
@@ -231,6 +293,7 @@ export class MultiplayerClient {
       const data=event.data;
       if (!data || !validId(data.id) || data.id===this.playerId) return;
       if (data.type==='leave') this._leave(data.id);
+      else if(data.type==='social')this._playerEvent(data);
       else if ((data.type==='hello' || data.type==='state') && data.player?.id===data.id) {
         this._peer(data.player);
         if (data.type==='hello' && this.localSelfState) this.sendState(this.localSelfState,true);
@@ -241,8 +304,9 @@ export class MultiplayerClient {
       for (const [id,seen] of this.peers) if (performance.now()-seen>LOCAL_STALE_MS) this._leave(id);
     },4000);
     this._status('local','โหมดในเครื่อง · เห็นเฉพาะแท็บเบราว์เซอร์นี้ ไม่ใช่เซิร์ฟเวอร์รวม');
+    this._presence(1);
     this.cb.onWelcome?.(this.playerId,[]);
-    if (this.localSelfState) this._sendLocal('hello',this.localSelfState);
+    if (this.localSelfState) this._sendLocal('hello',movementState(this.localSelfState,0));
   }
 
   _sendLocal(type,state) {
@@ -250,14 +314,64 @@ export class MultiplayerClient {
     catch (_) { /* Closed tab or unsupported state. */ }
   }
 
+  _flushReliable() {
+    if(this.mode!=='ws'||this.ws?.readyState!==WebSocket.OPEN)return;
+    while(this.pendingReliable.length&&(this.ws.bufferedAmount||0)<MAX_BUFFERED_BYTES){
+      try {this.ws.send(this.pendingReliable[0]);this.pendingReliable.shift();}
+      catch (_) {break;}
+    }
+  }
+
+  _queueReliable(payload){
+    let wire;
+    try{wire=JSON.stringify(payload);}catch(_){return false;}
+    if(new TextEncoder().encode(wire).byteLength>MAX_PACKET_BYTES)return false;
+    this._flushReliable();
+    if(this.mode!=='ws'||this.ws?.readyState!==WebSocket.OPEN||this.pendingReliable.length>=MAX_RELIABLE_QUEUE)return false;
+    this.pendingReliable.push(wire);
+    this._flushReliable();
+    return true;
+  }
+
+  sendCommunityAction(action) {
+    if(this.protocol<2||this.mode!=='ws'||!action||typeof action!=='object'||Array.isArray(action))return false;
+    if(Object.keys(action).length>32||Object.values(action).some(v=>v!==null&&!['string','number','boolean'].includes(typeof v)))return false;
+    return this._queueReliable({...action,type:'community_action'});
+  }
+
+  sendSocial(kind,text) {
+    if(!['chat','emote'].includes(kind)||typeof text!=='string')return false;
+    const message=Array.from(text.trim()).slice(0,kind==='chat'?48:16).join('');
+    if(!message)return false;
+    if(this.mode==='local'&&this.bc){
+      try{
+        if(this.localSelfState)this._sendLocal('state',movementState(this.localSelfState,0));
+        this.bc.postMessage({type:'social',id:this.playerId,kind,text:message,eventId:++this.eventSerial});
+        return true;
+      }catch(_){return false;}
+    }
+    if(this.mode!=='ws')return false;
+    // Previous Rust servers only understood chat as part of player state.
+    if(this.protocol<2)return this._queueReliable({...movementState(this.localSelfState||{},0),chat:kind==='chat'?message:'',emote:kind==='emote'?message:'',type:'state'});
+    return this._queueReliable({type:kind,text:message});
+  }
+
   sendState(state,force = false) {
-    this.localSelfState={...state};
+    this.localSelfState=state; // Always keep the latest live state, even while connecting.
     if (this.mode!=='ws' && this.mode!=='local') return;
-    const now=performance.now();
-    if (!force && now-this.lastSentAt<50) return;
+    this._flushReliable();
+    const now=performance.now(), since=now-this.lastSentAt;
+    if (!force && now-this.lastStateCheckAt<STATE_INTERVAL_MS) return;
+    this.lastStateCheckAt=now;
+    // A movement snapshot is disposable; do not grow the socket's native queue.
+    if(this.mode==='ws'&&(this.ws?.readyState!==WebSocket.OPEN||this.pendingReliable.length||(this.ws.bufferedAmount||0)>=MAX_BUFFERED_BYTES))return;
+    const payload=movementState(state,this.protocol);
+    const key=JSON.stringify(payload);
+    if(!force&&since<HEARTBEAT_MS&&key===this.lastStateKey)return;
+    if(this.mode==='ws'){
+      try {this.ws.send(JSON.stringify({...payload,type:'state'}));}catch(_){return;}
+    }else if(this.bc)this._sendLocal('state',payload);
     this.lastSentAt=now;
-    if (this.mode==='ws' && this.ws?.readyState===WebSocket.OPEN) {
-      try { this.ws.send(JSON.stringify({...state,type:'state'})); } catch (_) {}
-    } else if (this.mode==='local' && this.bc) this._sendLocal('state',state);
+    this.lastStateKey=key;
   }
 }
