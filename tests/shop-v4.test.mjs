@@ -106,3 +106,83 @@ test('tap hits actual product bounds, E opens checkout only in reach and leaving
   assert.equal(shop.getState().inventory[0].qty,1);
   shop.dispose();
 });
+
+test('wallet charges cents once, keeps unpaid stock reserved and persists only eligible consumables', () => {
+  const {store,stock}=fixture();
+  store.id='test-store';
+  store.products[0]={...store.products[0],sku:'tea',category:'drinks',price:20.11};
+  store.products[1]={...store.products[1],sku:'tea',category:'drinks',price:20.11};
+  store.products[2]={...store.products[2],sku:'cracker',category:'snacks',price:15.66};
+  store.products[3]={...store.products[3],sku:'soap',category:'home',price:32.18};
+  store.products.push({id:'raw',sku:'rice',name:'ข้าวสาร',price:38.20,category:'pantry',x:0,z:0});
+  let balance=100;
+  const spending=[], intake=[], saves=new Map();
+  const life={
+    getState:()=>({balanceSatang:balance}),
+    spendSatang:n=>{spending.push(n); if (balance<n)return false; balance-=n;return true;},
+    consume:effects=>intake.push(effects),
+  };
+  const storage={getItem:k=>saves.get(k),setItem:(k,v)=>saves.set(k,v)};
+  const shop=createShopModel(store,{life,storage});
+  for (const p of store.products) assert(shop.add(p.id));
+  assert.equal(shop.snapshot().totalSatang,12626);
+  assert.equal(shop.checkout(),null);
+  assert.equal(shop.snapshot().rejection,'funds');
+  assert.equal(shop.snapshot().items.length,5);
+  assert.equal(stock.get('drink-1'),true);
+  assert.equal(balance,100);
+  balance=13000;
+  assert.equal(shop.checkout().totalSatang,12626);
+  assert.deepEqual(spending,[12626,12626]);
+  assert.equal(balance,374);
+  assert.equal(shop.checkout(),null);
+  assert.equal(spending.length,2);
+  assert.equal(stock.get('drink-1'),false);
+  const restored=createShopModel(store,{life,storage});
+  assert.equal(restored.snapshot().inventory.find(i=>i.sku==='tea').qty,2);
+  assert.equal(restored.snapshot().receipt.totalSatang,12626);
+  assert.equal(restored.consume('soap'),null);
+  assert.equal(restored.consume('rice'),null);
+  assert.equal(restored.consume('tea').item.qty,1);
+  assert.equal(restored.consume('cracker').item.qty,0);
+  assert.equal(restored.consume('cracker'),null);
+  assert.deepEqual(intake,[{food:0,water:27},{food:24,water:0}]);
+  assert.equal(createShopModel(store,{life,storage}).snapshot().inventory.find(i=>i.sku==='tea').qty,1);
+});
+
+test('outside-store inventory permits one consumption per click, and stale checkout or eat buttons cannot replay', () => {
+  const {store}=fixture();
+  store.products[0].sku='tea';
+  store.products[0].category='drinks';
+  const body=new MockElement('body');
+  globalThis.document={body,createElement:tag=>new MockElement(tag)};
+  let balance=3000, paid=0, visual=0, water=0;
+  const life={getState:()=>({balanceSatang:balance}),
+    spendSatang:n=>{paid++; if (balance<n)return false;balance-=n;return true;},
+    consume:x=>{water+=x.water;}};
+  const shop=createShopV4({store,life,onConsume:()=>{visual++;}});
+  assert(shop.interact({x:0,z:0,rot:0}));
+  assert(shop.interact({x:3,z:0,rot:0}));
+  let buy=find(body,e=>e.tag==='button'&&e.textContent==='ยืนยันซื้อในเกม');
+  assert(buy); assert.equal(buy.disabled,false);
+  balance=0;
+  buy.click(); buy.click();
+  assert.equal(paid,1);assert.equal(shop.getState().items.length,1);
+  assert(find(body,e=>e.role==='alert'));
+  shop.close();
+  balance=3000;
+  assert(shop.interact({x:3,z:0,rot:0}));
+  buy=find(body,e=>e.tag==='button'&&e.textContent==='ยืนยันซื้อในเกม');
+  buy.click(); buy.click();
+  assert.equal(paid,2);
+  assert.equal(balance,1000);
+  shop.close();
+  shop.update({x:6,z:0,rot:0});
+  assert(!shop.getState().inside);
+  assert(shop.openInventory());
+  const drink=find(body,e=>e.tag==='button'&&e.textContent==='ดื่ม 1 ชิ้น');
+  assert(drink);drink.click();drink.click();
+  assert.equal(visual,1);assert.equal(water,27);
+  assert.equal(shop.getState().inventory.length,0);
+  shop.dispose();
+});

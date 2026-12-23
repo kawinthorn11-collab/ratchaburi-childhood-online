@@ -12,6 +12,7 @@ const foods = {
   oysters: dish('oysters','หอยทอด','หอยทอดกรอบกับถั่วงอก',50,'rice'),
   fruit: dish('fruit','ผลไม้สด','ผลไม้หั่นพร้อมกิน',20,'fruit'),
   mango: dish('mango','มะม่วงน้ำปลาหวาน','มะม่วงเปรี้ยวกับน้ำปลาหวาน',30,'fruit'),
+  water: dish('water','น้ำดื่มเย็น','น้ำดื่มสะอาดเย็น ๆ',8,'drink'),
   oliang: dish('oliang','โอเลี้ยง','กาแฟดำเย็นแบบร้านโบราณ',20,'drink'),
   tea: dish('tea','ชาเย็น','ชานมไทยหวานเย็น',25,'drink'),
   soy: dish('soy','น้ำเต้าหู้','น้ำเต้าหู้อุ่น ๆ พร้อมเครื่อง',15,'drink'),
@@ -67,7 +68,7 @@ export const dishKey = (item) => 'f:' + item.id;
 export function menuFor(stall) {
   if (Array.isArray(stall.menu)) return stall.menu.map(item => typeof item === 'string' ? foods[item] : item).filter(Boolean);
   const options = menus[stall.menuId || vendorMenus[stall.id] || (stall.foodType === 'sweets' ? 'dessert' : stall.foodType)];
-  return options ? options.map(key => foods[key]) : [];
+  return options ? [...options, ...(options.includes('water') ? [] : ['water'])].map(key => foods[key]) : [];
 }
 export function diningSeat(tables, x, z, max = 0.85) {
   let nearest = null;

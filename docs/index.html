@@ -99,6 +99,9 @@
     <div id="tandem-prompt" class="wood-box tandem-prompt hidden" role="status"></div>
     <button id="interact-prompt" class="wood-box tandem-prompt interact-prompt hidden" type="button"></button>
     <button id="npc-talk-button" class="wood-box tandem-prompt npc-talk-button hidden" type="button"></button>
+    <button id="job-action-button" class="wood-box job-action-button hidden" type="button"></button>
+    <button id="consume-button" class="wood-box tandem-prompt life-consume-button hidden" type="button"></button>
+    <div id="bath-status" class="wood-box life-bath-status hidden" role="status" aria-live="polite"><strong id="bath-status-label"></strong><progress id="bath-status-progress" max="1" value="0" aria-label="ความคืบหน้าใช้ห้องน้ำ"></progress><small id="bath-status-privacy"></small></div>
 
     <dialog id="food-menu" class="food-menu" aria-labelledby="food-menu-title">
       <div class="food-menu-head">
@@ -182,6 +185,7 @@
             <div>
               <label class="field-label" for="nickname-input">ชื่อเล่นของคุณ</label>
               <input id="nickname-input" class="classic-input" type="text" maxlength="16" placeholder="เช่น น้องปั้น, มะลิ, เจเจ" />
+              <label class="field-label life-gender-label" for="gender-picker">เพศตัวละคร (สำหรับห้องน้ำ)</label><select id="gender-picker" class="classic-input life-gender-picker"><option value="male">ชาย</option><option value="female">หญิง</option></select>
             </div>
             <div>
               <div class="field-label">สีเสื้อ</div>

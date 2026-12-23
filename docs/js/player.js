@@ -432,6 +432,49 @@ export class PixelCharacter {
     this.bubbleTimer = duration;
   }
 
+  // Normalized state supplied by the life controller; bathroom occlusion is owned by the scene.
+  setLifePose({ urge = 0, action = null, progress = 0 } = {}) {
+    const unit = n => Number.isFinite(n) ? THREE.MathUtils.clamp(n, 0, 1) : 0;
+    this.lifePose = { urge: unit(urge), action, progress: unit(progress) };
+  }
+
+  applyLifePose(moving, elapsed) {
+    const { urge = 0, action, progress = 0 } = this.lifePose || {};
+    if (this.bikeMode || this.passengerMode) return;
+    const phase = Math.sin(Math.PI * progress);
+    const leanIn = Math.min(1, phase * 2.5);
+    const left = this.leftArm.rotation, right = this.rightArm.rotation;
+    const mix = (a, b, w) => THREE.MathUtils.lerp(a, b, w);
+    if (action === 'eat' || action === 'drink') {
+      const bite = action === 'eat' ? Math.pow(0.5 - 0.5 * Math.cos(progress * 4 * Math.PI), 2) : leanIn;
+      right.x = mix(right.x, action === 'drink' ? -2.32 : -2.12, Math.max(0, bite));
+      right.z = .32 * bite;
+      this.rig.rotation.x += (action === 'drink' ? -.045 : .035) * bite;
+      return;
+    }
+    if (this.seatedMode) return;
+    if (action === 'wash') {
+      left.x = mix(left.x, -1.12 + Math.sin(elapsed * 19) * .10, leanIn);
+      right.x = mix(right.x, -1.15 - Math.sin(elapsed * 19) * .10, leanIn);
+      left.z = -.47 * leanIn; right.z = .47 * leanIn;
+    } else if (action === 'door' || action === 'flush' || action === 'work') {
+      const reach = action === 'work' ? leanIn * (.78 + .22 * Math.sin(elapsed * 10)) : leanIn;
+      right.x = mix(right.x, action === 'door' ? -1.68 : -1.31, reach);
+      right.z = .16 * reach;
+    } else if (action !== 'relief' && urge > .75) {
+      const pressure = Math.min(1, (urge - .75) * 4);
+      left.x = mix(left.x, -.85, pressure);
+      left.z = -.53 * pressure;
+      if (!this.heldItem) {
+        right.x = mix(right.x, -.79, pressure);
+        right.z = .44 * pressure;
+      }
+      this.leftLeg.rotation.x *= 1 - pressure * .64;
+      this.rightLeg.rotation.x *= 1 - pressure * .64;
+      this.rig.position.y = mix(this.rig.position.y, -.055 + (moving ? Math.abs(Math.sin(elapsed * 12)) * .033 : 0), pressure);
+    }
+  }
+
   animate(dt, moving, elapsed = 0, accel = 0) {
     // เอียงตัวตามการเลี้ยว และแกว่งของที่ถือ ด้วยสปริงแบบหน่วง
     const step = Math.min(dt, 0.033) || 0.016;
@@ -503,6 +546,9 @@ export class PixelCharacter {
       this.rightArm.rotation.x = this.heldItem ? -0.68 : this.rightArm.rotation.x * 0.82;
       this.rig.position.y = Math.sin(elapsed * 2.2) * 0.02;
     }
+
+    this.leftArm.rotation.z = this.rightArm.rotation.z = 0;
+    this.applyLifePose(moving, elapsed);
 
     if (this.bubbleTimer > 0) {
       this.bubbleTimer -= dt;

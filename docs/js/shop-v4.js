@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 const PRODUCT_REACH = 1.8;
-const AMOUNT = new Intl.NumberFormat('th-TH',{maximumFractionDigits:0});
+const AMOUNT = new Intl.NumberFormat('th-TH',{maximumFractionDigits:2});
 const money = value => AMOUNT.format(value) + ' บาท';
 const productDistance = (player,product) => Math.hypot(product.x-player.x, product.z-player.z);
 export function nearbyShopProducts(store, player, held = new Set()) {
@@ -21,54 +21,133 @@ export function nearbyShopProducts(store, player, held = new Set()) {
   return list;
 }
 
-export function createShopModel(store) {
-  const stock=new Map();
+const satangMoney = value => money(value/100);
+const benefits = product => {
+  if (product.category==='drinks') return {food:0,water:product.sku==='pond-water'?36:27};
+  if (product.category==='snacks') return {food:24,water:0};
+  return null;
+};
+function optionalStorage() {
+  try { return globalThis.localStorage; } catch (_) { return null; }
+}
+export function createShopModel(store,{life=null,storage=life?optionalStorage():null}={}) {
+  const stock=new Map(), catalog=new Map();
   for (const p of store.products) {
     if (!p || typeof p.id!=='string' || stock.has(p.id) || !Number.isFinite(p.price) || p.price<0) {
       throw new Error('Invalid or duplicate shop product metadata');
     }
     stock.set(p.id,p);
+    catalog.set(p.sku||p.name,p);
   }
   const basket=new Set(), inventory=new Map();
-  let serial=0, lastReceipt=null;
-  const view = p => ({id:p.id,name:p.name,price:p.price,category:p.category||''});
+  let serial=0, lastReceipt=null, busy=false, rejection='';
+  const storageKey=typeof store.id==='string' && store.id ? 'ratchaburi.shop-inventory.v1:'+store.id : null;
+  const view=p=>({id:p.id,sku:p.sku||p.name,name:p.name,price:p.price,category:p.category||''});
   const selectedItems=()=>[...basket].map(id=>stock.get(id));
+  const totalSatang=items=>Math.round(items.reduce((sum,p)=>sum+p.price,0)*100);
+  const copyReceipt=()=>lastReceipt && {...lastReceipt,items:lastReceipt.items.map(p=>({...p}))};
+  const balance=()=>{
+    if (!life || typeof life.getState!=='function') return null;
+    try {
+      const value=life.getState()?.balanceSatang;
+      return Number.isSafeInteger(value)&&value>=0 ? value : null;
+    } catch (_) { return null; }
+  };
+  function restore() {
+    if (!storage||!storageKey) return;
+    try {
+      const data=JSON.parse(storage.getItem(storageKey)||'null');
+      if (!data || typeof data!=='object') return;
+      for (const row of Array.isArray(data.inventory)?data.inventory.slice(0,catalog.size):[]) {
+        const p=catalog.get(row?.sku);
+        if (p && Number.isSafeInteger(row.qty) && row.qty>0) inventory.set(row.sku,{...view(p),qty:Math.min(row.qty,100000)});
+      }
+      if (Number.isSafeInteger(data.serial)&&data.serial>=0) serial=data.serial;
+      const r=data.receipt;
+      if (r && Number.isSafeInteger(r.id) && r.id>0 && Number.isSafeInteger(r.totalSatang) && r.totalSatang>=0
+        && Array.isArray(r.items) && r.items.length<=stock.size) {
+        const lines=r.items.map(id=>stock.get(id)).filter(Boolean);
+        if (lines.length===r.items.length && totalSatang(lines)===r.totalSatang) {
+          lastReceipt={id:r.id,total:r.totalSatang/100,totalSatang:r.totalSatang,items:lines.map(view)};
+          serial=Math.max(serial,r.id);
+        }
+      }
+    } catch (_) { /* Storage is optional and never blocks play. */ }
+  }
+  function persist() {
+    if (!storage||!storageKey) return;
+    try {
+      storage.setItem(storageKey,JSON.stringify({
+        serial, inventory:[...inventory.values()].map(p=>({sku:p.sku,qty:p.qty})),
+        receipt:lastReceipt&&{id:lastReceipt.id,totalSatang:lastReceipt.totalSatang,items:lastReceipt.items.map(p=>p.id)},
+      }));
+    } catch (_) { /* Keep current-session inventory if storage is denied. */ }
+  }
+  restore();
   const safeMark=(p,selected)=>{
-    if (typeof store.markSelected==='function') store.markSelected(p.id,selected);
-    else if (p.mesh) p.mesh.visible=!selected;
+    try {
+      if (typeof store.markSelected==='function') store.markSelected(p.id,selected);
+      else if (p.mesh) p.mesh.visible=!selected;
+    } catch (_) { /* Geometry presentation does not control a transaction. */ }
   };
   const clear=()=>{
-    for (const p of selectedItems()) safeMark(p,false);
-    basket.clear();
+    const items=selectedItems();
+    basket.clear(); rejection='';
+    for (const p of items) safeMark(p,false);
   };
   function add(id) {
-    if (!stock.has(id) || basket.has(id)) return false;
-    basket.add(id); safeMark(stock.get(id),true); return true;
+    if (busy || !stock.has(id) || basket.has(id)) return false;
+    rejection=''; basket.add(id); safeMark(stock.get(id),true); return true;
   }
   function remove(id) {
-    if (!basket.delete(id)) return false;
-    safeMark(stock.get(id),false); return true;
+    if (busy || !basket.delete(id)) return false;
+    rejection=''; safeMark(stock.get(id),false); return true;
   }
   function checkout() {
+    if (busy) return null;
+    rejection='';
     const items=selectedItems();
     if (!items.length) return null;
-    const total=items.reduce((sum,p)=>sum+p.price,0);
-    for (const p of items) {
-      const key=p.sku || p.name;
-      const row=inventory.get(key)||{...view(p),qty:0};
-      row.qty++; inventory.set(key,row);
-    }
-    lastReceipt={id:++serial,total,items:items.map(view)};
-    clear();
-    return {id:lastReceipt.id,total,items:lastReceipt.items.map(p=>({...p}))};
+    const charge=totalSatang(items);
+    if (!Number.isSafeInteger(charge) || charge<0) { rejection='unavailable'; return null; }
+    busy=true;
+    try {
+      if (life) {
+        if (typeof life.spendSatang!=='function') { rejection='unavailable'; return null; }
+        let paid=false;
+        try { paid=life.spendSatang(charge)===true; } catch (_) { rejection='unavailable'; return null; }
+        if (!paid) { rejection='funds'; return null; }
+      }
+      for (const p of items) {
+        const key=p.sku || p.name;
+        const row=inventory.get(key)||{...view(p),qty:0};
+        row.qty++; inventory.set(key,row);
+      }
+      lastReceipt={id:++serial,total:charge/100,totalSatang:charge,items:items.map(view)};
+      clear(); persist();
+      return copyReceipt();
+    } finally { busy=false; }
+  }
+  function consume(sku) {
+    if (busy || typeof life?.consume!=='function') return null;
+    const row=inventory.get(sku), effect=row && benefits(row);
+    if (!row || row.qty<1 || !effect) return null;
+    busy=true;
+    try {
+      try { life.consume({...effect}); } catch (_) { return null; }
+      row.qty--;
+      if (!row.qty) inventory.delete(sku);
+      persist();
+      return {item:{...row},effect};
+    } finally { busy=false; }
   }
   function snapshot() {
-    const items=selectedItems();
-    return { items:items.map(view),total:items.reduce((sum,p)=>sum+p.price,0),
-      inventory:[...inventory.values()].map(p=>({...p})),
-      receipt:lastReceipt && {...lastReceipt,items:lastReceipt.items.map(p=>({...p}))} };
+    const items=selectedItems(), satang=totalSatang(items);
+    return {items:items.map(view),total:satang/100,totalSatang:satang,balanceSatang:balance(),rejection,
+      inventory:[...inventory.values()].map(p=>({...p,consumable:typeof life?.consume==='function'&&!!benefits(p)})),
+      receipt:copyReceipt()};
   }
-  return {add,remove,clear,checkout,snapshot,held:basket};
+  return {add,remove,clear,checkout,consume,snapshot,held:basket};
 }
 
 const CSS = `
@@ -91,6 +170,7 @@ const CSS = `
 #shop-v4-dialog button {min-height:40px;min-width:44px;}
 #shop-v4-dialog button:disabled,#shop-v4-hud button:disabled {opacity:.54;cursor:not-allowed;}
 #shop-v4-dialog :focus-visible,#shop-v4-hud :focus-visible {outline:2px solid #17665b;outline-offset:2px;}
+.shop-v4-warning {padding:7px;border-left:3px solid #a54f2f;background:#f9e0d1;margin:8px 0;font-size:13px;color:#722f23;}
 .shop-v4-success {padding:7px;border-left:3px solid #73a76f;background:#e6f1de;margin:8px 0;font-size:13px;color:#334a25;}
 @media(max-height:390px){#shop-v4-hud{top:42px} #shop-v4-dialog{padding:8px}.shop-v4-row{padding:3px 6px}}
 `;
@@ -120,10 +200,10 @@ function productBox(product) {
   return new THREE.Box3().setFromCenterAndSize(center,size);
 }
 
-export function createShopV4({store,camera,canvas,scene,mount=document.body,onNotice,onOpen,onClose,canInteract=()=>true}) {
-  const model=createShopModel(store);
+export function createShopV4({store,camera,canvas,scene,mount=document.body,onNotice,onOpen,onClose,canInteract=()=>true,life=null,onConsume,storage}) {
+  const model=createShopModel(store,{life,storage});
   const ui=buildUI(mount);
-  let player=null, wasInside=false, phase='', focusId=null, forcedFocus=false, target=null, box=null;
+  let player=null, wasInside=false, phase='', focusId=null, forcedFocus=false, target=null, box=null, dialogVersion=0;
   const ray = new THREE.Raycaster(), cursor = new THREE.Vector2();
   const boundsById=new Map(store.products.map(product=>[product.id, productBox(product)]));
   const intersectPoint=new THREE.Vector3();
@@ -159,10 +239,11 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
     notify(product.name+' · '+money(product.price));
   }
   function open(kind) {
-    if (!inside() || (!canInteract() && !ui.dialog.open)) return;
+    if ((!inside() && kind!=='inventory' && kind!=='receipt') || (!canInteract() && !ui.dialog.open)) return false;
     phase=kind;
     drawDialog();
     if (!ui.dialog.open) { ui.dialog.showModal(); ui.close.focus(); onOpen?.(); }
+    return true;
   }
   function close() {
     if (!ui.dialog.open) return;
@@ -170,14 +251,27 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
   }
   function showBasket() { open(atCheckout() && model.held.size ? 'checkout' : 'basket'); }
   function buy() {
+    if (!ui.dialog.open || phase!=='checkout') return;
     if (!atCheckout() || !model.held.size) { notify('นำตะกร้าไปที่เคาน์เตอร์ก่อนคิดเงิน'); return; }
     const receipt=model.checkout();
     if (receipt) {
       phase='receipt'; drawDialog();
-      notify('ซื้อในเกมแล้ว '+receipt.items.length+' ชิ้น · '+money(receipt.total));
+      notify('ซื้อในเกมแล้ว '+receipt.items.length+' ชิ้น · '+satangMoney(receipt.totalSatang));
+    } else if (model.snapshot().rejection) {
+      drawDialog();
     }
   }
+  function useItem(key) {
+    if (phase!=='inventory' || !ui.dialog.open) return;
+    const used=model.consume(key);
+    if (!used) return;
+    const {item,effect}=used;
+    drawDialog(); ui.close.focus();
+    notify((item.category==='drinks'?'ดื่ม ':'กิน ')+item.name+' แล้ว');
+    onConsume?.(item,effect);
+  }
   function drawDialog() {
+    const version=++dialogVersion;
     const v=model.snapshot(), {create,button,body}=ui;
     ui.title.textContent=phase==='receipt' ? 'ใบเสร็จในเกม' : phase==='inventory' ? 'ของที่ซื้อ' :
       phase==='checkout' ? 'เคาน์เตอร์คิดเงิน' : 'ตะกร้าร่มไม้';
@@ -187,10 +281,20 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
     if (phase==='receipt') { lines=v.receipt?.items||[]; empty='ยังไม่มีใบเสร็จ'; }
     if (phase==='inventory') { lines=v.inventory; empty='ยังไม่มีสินค้าที่ซื้อ'; }
     const shopping=phase==='basket'||phase==='checkout';
-    if (phase==='receipt') body.append(create('p','shop-v4-success','ซื้อสำเร็จ · ยอดรวม '+money(v.receipt?.total||0)+' (เงินในเกม)'));
+    if (phase==='receipt') body.append(create('p','shop-v4-success','ซื้อสำเร็จ · ยอดรวม '+satangMoney(v.receipt?.totalSatang||0)+' (เงินในเกม)'));
     if (shopping) body.append(create('p','shop-v4-tip',phase==='checkout'
       ? 'จำลองการซื้อ · ไม่มีเงินจริง ตะกร้าและสต็อกนี้เป็นของผู้เล่นคนนี้'
       : 'ตะกร้าส่วนตัว · หยิบสินค้าจากชั้น แล้วเดินไปจ่ายที่เคาน์เตอร์'));
+    if (life && (shopping || phase==='receipt' || phase==='inventory') && v.balanceSatang!==null) {
+      body.append(create('p','shop-v4-tip','กระเป๋าเงินในเกม: '+satangMoney(v.balanceSatang)));
+    }
+    const shortOfFunds=v.balanceSatang!==null && v.totalSatang>v.balanceSatang;
+    if (phase==='checkout' && (shortOfFunds || v.rejection)) {
+      const warning=create('p','shop-v4-warning',shortOfFunds||v.rejection==='funds'
+        ? 'เงินในเกมไม่พอ · สินค้ายังอยู่ในตะกร้า คืนบางชิ้นหรือมาใหม่ได้'
+        : 'ยังตัดเงินในเกมไม่ได้ · สินค้ายังอยู่ในตะกร้า');
+      warning.setAttribute('role','alert'); body.append(warning);
+    }
     for (const p of lines) {
       const row=create('li','shop-v4-row'), name=create('strong','',p.name+(p.qty ? ' ×'+p.qty : ''));
       const amount=create('span','shop-v4-amount',money(p.price));
@@ -200,6 +304,14 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
         remove.setAttribute('aria-label','คืน '+p.name+' เข้าชั้น');
         remove.addEventListener('click',()=>{model.remove(p.id);drawDialog();ui.close.focus();});
         row.append(remove);
+      } else if (phase==='inventory' && p.consumable) {
+        const verb=p.category==='drinks'?'ดื่ม':'กิน';
+        const use=button(verb+' 1 ชิ้น');
+        use.setAttribute('aria-label',verb+' '+p.name+' 1 ชิ้น');
+        use.addEventListener('click',()=>{if (version===dialogVersion) useItem(p.sku);});
+        row.append(use);
+      } else if (phase==='inventory' && (p.category==='pantry' || p.category==='home')) {
+        row.append(create('span','shop-v4-amount',p.category==='pantry'?'ของแห้ง/วัตถุดิบ':'ของใช้'));
       }
       list.append(row);
     }
@@ -207,13 +319,13 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
     else body.append(create('p','shop-v4-tip',empty));
     const actions=create('div','shop-v4-actions');
     if (shopping) {
-      const summary=create('strong','','รวม '+money(v.total));
+      const summary=create('strong','','รวม '+satangMoney(v.totalSatang));
       const clear=button('คืนทั้งหมด'); clear.disabled=!v.items.length;
       clear.addEventListener('click',()=>{model.clear();drawDialog();ui.close.focus();});
       actions.append(summary,clear);
       if (phase==='checkout') {
-        const confirm=button('ยืนยันซื้อในเกม'); confirm.disabled=!v.items.length;
-        confirm.addEventListener('click',buy); actions.append(confirm);
+        const confirm=button('ยืนยันซื้อในเกม'); confirm.disabled=!v.items.length || shortOfFunds;
+        confirm.addEventListener('click',()=>{if (version===dialogVersion) buy();}); actions.append(confirm);
       }
     } else {
       const next=button(phase==='receipt' ? 'ดูของที่ซื้อ' : 'ดูใบเสร็จล่าสุด');
@@ -235,7 +347,8 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
     const here=inside();
     if (!here && wasInside) {
       const count=model.held.size;
-      close(); model.clear();
+      if (phase==='checkout'||phase==='basket') close();
+      model.clear();
       if (count) notify('คืนสินค้า '+count+' ชิ้นเข้าชั้นแล้ว เพราะยังไม่ได้คิดเงิน');
     }
     wasInside=here;
@@ -296,6 +409,7 @@ export function createShopV4({store,camera,canvas,scene,mount=document.body,onNo
   canvas?.addEventListener('pointercancel',onCancel);
   return {
     update,interact,cycle,close,
+    openInventory:()=>open('inventory'),
     get isOpen() {return ui.dialog.open;},
     getState:()=>({...model.snapshot(),inside:inside(),focus:target?.product?.id??null,nearby:eligible().map(p=>p.id),atCheckout:atCheckout()}),
     dispose() {

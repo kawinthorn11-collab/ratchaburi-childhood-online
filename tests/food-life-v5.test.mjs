@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import { menuFor,heldDish } from '../docs/js/menus.js';
+import { buyDish,nutritionForDish,persistHeldMeal,restoreHeldMeal } from '../docs/js/food-life-v5.js';
+test('restaurant purchase debits once and preserves paid held meal if too poor or carrying food',()=>{
+ const life={balance:0,spendSatang(n){if(n>this.balance)return false;this.balance-=n;return true;}};
+ const items=menuFor({foodType:'restaurant'}),water=items.find(x=>x.id==='water');
+ assert(water);
+ assert.deepEqual(buyDish(life,'',water),{ok:false,reason:'insufficient'});
+ life.balance=4338;
+ const paid=buyDish(life,'',water);
+ assert.equal(paid.held,'f:water');assert.equal(life.balance,3538);
+ assert.deepEqual(buyDish(life,paid.held,water),{ok:false,reason:'already-held'});
+ assert.equal(life.balance,3538);
+ assert.equal(nutritionForDish(heldDish(paid.held)).water,34);
+ assert(nutritionForDish(heldDish('f:basil')).food>=30);
+ const data=new Map(),storage={setItem:(k,v)=>data.set(k,v),getItem:k=>data.get(k),removeItem:k=>data.delete(k)};
+ persistHeldMeal(storage,paid.held);assert.equal(restoreHeldMeal(storage),'f:water');
+ persistHeldMeal(storage,'');assert.equal(restoreHeldMeal(storage),'');
+});

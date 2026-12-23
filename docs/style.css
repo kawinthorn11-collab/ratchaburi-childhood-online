@@ -827,3 +827,13 @@ body.is-portrait .portrait-lock {
 @font-face{font-family:SignSriracha;src:url("fonts/Sriracha-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:SignBai;src:url("fonts/BaiJamjuree-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
 @font-face{font-family:SignCharm;src:url("fonts/Charm-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+
+.life-gender-label{margin-top:7px}.life-gender-picker{width:100%;max-width:200px;padding:5px 8px}
+.life-consume-button{bottom:202px;left:50%;transform:translateX(-50%);position:fixed;max-width:60vw;background:#e8edcf;color:#37563c;border-color:#607e58;z-index:24;pointer-events:auto;cursor:pointer}
+.life-bath-status{position:fixed;z-index:26;top:50%;left:50%;transform:translate(-50%,-50%);padding:16px 22px;display:grid;gap:10px;width:min(320px,80vw);text-align:center;background:#fff3d8;color:#4e412f;pointer-events:none}
+.life-bath-status progress{width:100%;accent-color:#648959}.life-bath-status small{font-size:12px;color:#685c49}
+.life-bath-status.hidden,.life-consume-button.hidden{display:none!important}
+@media(max-height:480px) and (orientation:landscape){.life-consume-button{bottom:160px;max-width:50vw;font-size:12px;padding:4px 8px}.life-bath-status{padding:9px 15px;gap:4px;width:min(300px,55vw)}.life-gender-label{margin-top:4px}.life-gender-picker{padding:3px 6px}}
+
+.job-action-button{position:fixed;right:12px;bottom:116px;max-width:min(260px,42vw);z-index:17;padding:8px 15px;background:#d6eadf;color:#214a39;border:2px solid #648269;font-weight:700;cursor:pointer}
+.job-action-button.hidden{display:none!important}@media(max-height:480px) and (orientation:landscape){.job-action-button{bottom:110px;max-width:38vw;font-size:12px;padding:6px 10px}}
