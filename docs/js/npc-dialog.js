@@ -16,13 +16,19 @@ const HISTORY_LIMIT = 6;
 const HISTORY_TEXT_LIMIT = 600;
 const REQUEST_MS = 33000;
 const short = (value, cap) => typeof value === 'string' ? Array.from(value.trim()).slice(0,cap).join('') : '';
-const fallback = text => /เหนื่อย|พัก|ล้า/.test(text) ? FALLBACK.tired
-  : /เล่า|เรื่อง|ความทรงจำ/.test(text) ? FALLBACK.story
-    : /แถวนี้|ที่ไหน|ไปไหน|เดินดู|แวะ/.test(text) ? FALLBACK.place : FALLBACK.general;
+const fallback = (text, persona) => {
+  const kind=/เหนื่อย|พัก|ล้า|เครียด|เศร้า|ท้อ/.test(text) ? 'tired'
+    : /เล่า|เรื่อง|ความทรงจำ/.test(text) ? 'story'
+      : /แถวนี้|ที่ไหน|ไปไหน|เดินดู|แวะ/.test(text) ? 'place'
+        : /ขาย|ซื้อ|ราคา|สินค้า|ร้าน/.test(text) ? 'shop' : 'general';
+  return short(persona?.[kind],REPLY_LIMIT) || FALLBACK[kind] || FALLBACK.general;
+};
+const urgentSupport=text=>/ฆ่าตัวตาย|ทำร้ายตัวเอง|อยากตาย|ไม่อยากมีชีวิต|suicid|kill myself|hurt myself/i.test(text);
+const urgentReply='ขอบคุณที่บอกนะ ลองอยู่ใกล้คนที่ไว้ใจได้และขอความช่วยเหลือจากคนจริง ๆ ตอนนี้ หากเสี่ยงเกิดอันตราย ให้ติดต่อบริการฉุกเฉินใกล้ตัวทันที เกมนี้ไม่ใช่บริการดูแลสุขภาพจิต';
 
 export function createNpcDialog({endpoint = '/npc-chat', onOpen, onClose} = {}) {
   const get = id => document.getElementById(id);
-  const dialog=get('npc-dialog'), title=get('npc-dialog-name'), role=get('npc-dialog-role');
+  const dialog=get('npc-dialog'), title=get('npc-dialog-name'), role=get('npc-dialog-role'), privacy=get('npc-dialog-privacy');
   const log=get('npc-dialog-log'), status=get('npc-dialog-status'), starterGroup=get('npc-dialog-starters');
   const form=get('npc-dialog-form'), input=get('npc-dialog-text'), send=get('npc-dialog-send'), closeButton=get('npc-dialog-close');
   const viewport=window.visualViewport;
@@ -92,7 +98,9 @@ export function createNpcDialog({endpoint = '/npc-chat', onOpen, onClose} = {}) 
     const timer=setTimeout(() => controller.abort(),REQUEST_MS);
     let reply='', mode='fallback', waitSeconds=0;
     try {
-      if (url) {
+      if (activeNpc.localOnly && urgentSupport(message)) {
+        reply=urgentReply; mode='support';
+      } else if (url && !activeNpc.localOnly) {
         const response=await fetch(url,{
           method:'POST', credentials:'same-origin', redirect:'error', cache:'no-store',
           headers:{'Content-Type':'application/json'},
@@ -113,7 +121,7 @@ export function createNpcDialog({endpoint = '/npc-chat', onOpen, onClose} = {}) 
       clearTimeout(timer);
     }
     if (current!==session || !activeNpc || !dialog.open) return;
-    reply=reply || fallback(message);
+    reply=reply || fallback(message,activeNpc.fallback);
     append('assistant',reply,mode);
     turns.push({role:'user',content:message},{role:'assistant',content:short(reply,HISTORY_TEXT_LIMIT)});
     turns=turns.slice(-HISTORY_LIMIT);
@@ -143,13 +151,14 @@ export function createNpcDialog({endpoint = '/npc-chat', onOpen, onClose} = {}) 
     const id=short(npc?.id,80);
     if (!id) return;
     if (activeNpc) close();
-    activeNpc={ id, name:short(npc.name,60) || 'เพื่อนบ้านในราชบุรี' };
+    activeNpc={ id, name:short(npc.name,60) || 'เพื่อนบ้านในราชบุรี', localOnly:!!npc.localOnly, fallback:npc.fallback };
     turns=[];
     title.textContent=activeNpc.name;
     role.textContent=short(npc.role,80) || 'เพื่อนบ้านในเกม';
+    if(privacy) privacy.textContent=activeNpc.localOnly ? 'ตัวละครสมมติ · ใช้บทตอบสำรองในเกม ไม่ส่งข้อความไปยังผู้เล่นอื่นหรือผู้ให้บริการ AI · ไม่ใช่ผู้เชี่ยวชาญ' : 'ตัวละคร AI สมมติ ไม่ใช่คนจริงหรือผู้เชี่ยวชาญ · ข้อความไม่แสดงในแชทผู้เล่น แต่อาจส่งไปยังผู้ให้บริการ AI โปรดอย่าใส่ข้อมูลส่วนตัว';
     dialog.showModal();
     append('assistant',short(npc.greeting,REPLY_LIMIT) || 'สวัสดี แวะคุยกันได้นะ');
-    status.textContent=url ? '' : OFFLINE_STATUS;
+    status.textContent=url && !activeNpc.localOnly ? '' : OFFLINE_STATUS;
     closeButton.focus();
     fitViewport();
     viewport?.addEventListener('resize',fitViewport);

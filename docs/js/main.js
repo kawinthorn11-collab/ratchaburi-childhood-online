@@ -9,6 +9,10 @@ import { menuFor, heldDish, dishKey, diningSeat } from './menus.js';
 import { buildEldersV3 } from './elders-v3.js';
 import { createNpcDialog } from './npc-dialog.js';
 import { buildPlazaDetails } from './plaza-detail.js';
+import { buildConvenienceV4 } from './convenience-v4.js';
+import { buildNeighborhoodShopsV4 } from './neighborhood-shops-v4.js';
+import { buildCommunityV4 } from './community-v4.js';
+import { createShopV4 } from './shop-v4.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
@@ -26,6 +30,7 @@ const toastBanner = document.getElementById('toast-banner');
 const tandemPrompt = document.getElementById('tandem-prompt');
 const interactPrompt = document.getElementById('interact-prompt');
 const talkPrompt = document.getElementById('npc-talk-button');
+const shopGuideButton=document.getElementById('shop-guide');
 const foodMenu = document.getElementById('food-menu');
 const foodMenuTitle = document.getElementById('food-menu-title');
 const foodMenuStory = document.getElementById('food-menu-story');
@@ -142,12 +147,20 @@ const elders = buildEldersV3(scene, world);
 world.colliders.push(...elders.colliders);
 const plazaDetails=buildPlazaDetails(scene,world);
 world.colliders.push(...plazaDetails.colliders);
-const dialogueNpcs = [...elders.npcs, ...world.marketStalls.map(stall=>({
+const baseStalls=[...world.marketStalls];
+const convenience=buildConvenienceV4(scene,world);
+world.colliders.push(...convenience.colliders);
+const sideShops=buildNeighborhoodShopsV4(scene,{existingColliders:world.colliders});
+world.colliders.push(...sideShops.colliders);
+world.marketStalls.push(...sideShops.marketStalls);
+const community=buildCommunityV4(scene,[...sideShops.npcSpots,...convenience.npcSpots]);
+world.colliders.push(...community.colliders);
+const dialogueNpcs = [...elders.npcs, ...community.npcs, ...baseStalls.map(stall=>({
   id:stall.id,name:stall.name,role:'เพื่อนบ้านและคนขายของในราชบุรี',
   x:stall.x,z:stall.z,radius:stall.reach ?? 3.2,
   greeting:'สวัสดีจ้า แวะพักคุยกันก่อนได้ วันนี้เป็นอย่างไรบ้าง',
 }))];
-const collision = createCollisionWorld(world.colliders, (x,z)=>world.isInsidePlayableArea(x,z));
+const collision = createCollisionWorld(world.colliders, (x,z)=>world.isInsidePlayableArea(x,z)||convenience.contains(x,z));
 const musicBox = new MusicBoxPlayer((trackName) => {
   trackNameLabel.textContent = `เพลง: ${trackName}`;
 });
@@ -163,6 +176,9 @@ let nearbyStall = null;
 let nearbyNpc = null;
 let activeSeat = null;
 let nearbyTable = null;
+let shopGuideActive=false;
+let lastGuideText='';
+let lastGuideToast=0;
 const vel = { x: 0, z: 0 };
 
 const selfState = {
@@ -214,11 +230,41 @@ const npcDialog = createNpcDialog({
     net.sendState(selfState,true);
   }
 });
+let shopPrompt=null;
+const shop=createShopV4({
+  store:convenience,camera,canvas,scene,
+  canInteract:()=>joined&&!foodMenu.open&&!npcDialog.isOpen,
+  onNotice:text=>showToast(text,2500),
+  onOpen(){
+    if(selfState.riding_on) dismountTandem();
+    if(selfState.bike){selfState.bike=false;selfAvatar.setBike(false);}
+    selfState.moving=false;
+    vel.x=vel.z=0;
+    for(const key of Object.keys(keys)) keys[key]=false;
+    joy.active=false;joy.dx=joy.dy=0;
+    joystickKnob.style.transform='';
+    net.sendState(selfState,true);
+  }
+});
 function talkToNeighbor() {
-  if(!joined || foodMenu.open || npcDialog.isOpen || !nearbyNpc) return;
+  if(!joined || foodMenu.open || npcDialog.isOpen || shop.isOpen || !nearbyNpc) return;
   npcDialog.open(nearbyNpc);
 }
 talkPrompt?.addEventListener('click',talkToNeighbor);
+function shopGuideText(){
+  if(convenience.interiorContains?.(selfState.x,selfState.z)) return 'ถึงร้านชุมชนแล้ว · เดินเข้าใกล้ชั้นสินค้าแล้วแตะหรือกด E';
+  if(selfState.x < -20 && Math.abs(selfState.z+126)<9) return 'ร้านอยู่ด้านในซอยร่มไม้ · เลี้ยวเข้าประตูด้านถนน';
+  if(Math.abs(selfState.z+126)<8 && selfState.x>=-20) return 'ถึงปากซอยร่มไม้แล้ว · เลี้ยวเข้าซอยฝั่งซ้ายของถนนหลัก';
+  if(Math.abs(selfState.x)>28 && Math.abs(selfState.z+126)>9) return 'กลับถนนหลักก่อน แล้วมาที่ซอยร่มไม้ (ห่างหอนาฬิกา 126 ม.)';
+  return `ซอยร่มไม้ · ไปตามถนนหลักอีก ${Math.round(Math.abs(selfState.z+126))} ม. ${selfState.z>-126?'ทางโรบินสัน':'ทางหอนาฬิกา'} แล้วเลี้ยวเข้าซอย`;
+}
+shopGuideButton?.addEventListener('click',()=>{
+  shopGuideActive=!shopGuideActive;
+  shopGuideButton.setAttribute('aria-pressed',String(shopGuideActive));
+  lastGuideText=shopGuideActive?shopGuideText():'';
+  lastGuideToast=performance.now();
+  showToast(shopGuideActive?lastGuideText:'ปิดคำแนะนำเส้นทางร้านชุมชนแล้ว',4000);
+});
 
 
 // FPS & Frame-Time Telemetry
@@ -343,6 +389,8 @@ function applyTimeOfDay(modeId, silent = false) {
   timeModeIdx = idx >= 0 ? idx : 0;
   const info = TIME_MODES[timeModeIdx];
   world.setTimeOfDay(info.id);
+  sideShops.setTimeOfDay?.(info.id);
+  convenience.setTimeOfDay?.(info.id);
   if (timePill) timePill.textContent = info.pill;
   if (!silent) showToast(info.toast, 3000);
 }
@@ -510,6 +558,7 @@ function toggleTandemAction() {
 }
 
 function toggleBike() {
+  if(shop.isOpen || (convenience.interiorContains?.(selfState.x,selfState.z) && !selfState.bike)) { showToast('เดินเลือกของในร้านกันนะ',1800); return; }
   if (selfState.seated) leaveSeat();
   if (selfState.riding_on) {
     dismountTandem();
@@ -649,7 +698,7 @@ chatForm.addEventListener('submit', (e) => {
 
 // --- Keyboard Controls ---
 window.addEventListener('keydown', (e) => {
-  if (foodMenu.open || npcDialog.isOpen) return;
+  if (foodMenu.open || npcDialog.isOpen || shop.isOpen) return;
   if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
     return;
   }
@@ -668,6 +717,8 @@ window.addEventListener('keydown', (e) => {
     performInteract();
   } else if (e.code === 'KeyC') {
     talkToNeighbor();
+  } else if (e.code === 'KeyR') {
+    shop.cycle();
   } else if (e.code === 'KeyT') {
     cycleTimeOfDay();
   } else if (e.code === 'Digit1') triggerEmote('สวัสดี!');
@@ -802,7 +853,8 @@ function tablePreferred(table, stall) {
 }
 
 function performInteract() {
-  if (!joined || foodMenu.open || npcDialog.isOpen) return;
+  if (!joined || foodMenu.open || npcDialog.isOpen || shop.isOpen) return;
+  if(shop.interact(selfState)) return;
   if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
     selfState.held = '';
     selfAvatar.setHeldItem('');
@@ -879,6 +931,9 @@ window.__GAME_DEBUG__ = {
     netMode:net.mode,
     nearbyNpc:nearbyNpc?.id??null,
     npcCount:dialogueNpcs.length,
+    shop:shop.getState(),
+    nearbyShopProduct:shopPrompt?.product?.id??null,
+    insideConvenience:!!convenience.interiorContains?.(selfState.x,selfState.z),
     activeQuestId,
     completedQuests: Array.from(completedQuests),
     collectedCount: collectedIds.size,
@@ -951,6 +1006,8 @@ function tick() {
 
   world.update(dt, elapsed, selfState.x, selfState.z);
   elders.update(dt,elapsed,selfState.x,selfState.z);
+  community.update(dt,elapsed,selfState.x,selfState.z);
+  sideShops.update?.(selfState.x,selfState.z);
   extras.update(dt, elapsed, selfState.x, selfState.z);
 
   if (!joined) {
@@ -988,7 +1045,7 @@ function tick() {
     if (keys.KeyA || keys.ArrowLeft) inX -= 1;
     if (keys.KeyD || keys.ArrowRight) inX += 1;
     if (joy.active) { inX += joy.dx; inZ += joy.dy; }
-    if (foodMenu.open || npcDialog.isOpen) { inX = 0; inZ = 0; }
+    if (foodMenu.open || npcDialog.isOpen || shop.isOpen) { inX = 0; inZ = 0; }
 
     const len = Math.hypot(inX, inZ);
     if (selfState.seated && len > 0.12) leaveSeat();
@@ -1030,6 +1087,10 @@ function tick() {
     }
   }
 
+  if(convenience.interiorContains?.(selfState.x,selfState.z)){
+    if(selfState.riding_on) dismountTandem();
+    if(selfState.bike){selfState.bike=false;selfAvatar.setBike(false);vel.x=vel.z=0;}
+  }
   selfAvatar.group.position.set(selfState.x, selfState.y, selfState.z);
   selfAvatar.group.rotation.y = selfState.rot;
   const curSpeed = Math.hypot(vel.x, vel.z);
@@ -1058,6 +1119,7 @@ function tick() {
       }
     }
     nearbyStall = closestStall;
+    shopPrompt=shop.update(selfState);
     nearbyNpc = null;
     let npcDistance=Infinity;
     for(const npc of dialogueNpcs) {
@@ -1065,7 +1127,7 @@ function tick() {
       if(distance<npcDistance && distance<(npc.radius??3.2)){nearbyNpc=npc;npcDistance=distance;}
     }
     if(talkPrompt) {
-      const show=!!nearbyNpc&&!foodMenu.open&&!npcDialog.isOpen;
+      const show=!!nearbyNpc&&!foodMenu.open&&!npcDialog.isOpen&&!shop.isOpen;
       const label=show?`คุยกับ ${nearbyNpc.name} [C]`:'';
       if(talkPrompt.textContent!==label)talkPrompt.textContent=label;
       talkPrompt.classList.toggle('hidden',!show);
@@ -1087,8 +1149,11 @@ function tick() {
     nearbyTable = closestTable;
 
     if (interactPrompt) {
-      if (foodMenu.open || npcDialog.isOpen) {
+      if (foodMenu.open || npcDialog.isOpen || shop.isOpen) {
         interactPrompt.classList.add('hidden');
+      } else if (shopPrompt) {
+        interactPrompt.textContent=shopPrompt.text;
+        interactPrompt.classList.remove('hidden');
       } else if (selfState.held === 'fishbucket' && inPier(selfState.x, selfState.z) && selfState.z > PIER.z1 - 2.2) {
         interactPrompt.textContent = 'กด [E] ปล่อยปลาลงแม่น้ำแม่กลอง';
         interactPrompt.classList.remove('hidden');
@@ -1134,8 +1199,13 @@ function tick() {
     }
   }
 
+  if(shopGuideActive && nowPerf-lastGuideToast>6500 && !shop.isOpen && !npcDialog.isOpen && !foodMenu.open){
+    const message=shopGuideText();
+    if(message!==lastGuideText){lastGuideText=message;lastGuideToast=nowPerf;showToast(message,3200);}
+    if(convenience.interiorContains?.(selfState.x,selfState.z)){shopGuideActive=false;shopGuideButton?.setAttribute('aria-pressed','false');}
+  }
   // Update zone, distance to Robinson, & quest progress
-  const zone = world.getZoneName(selfState.x, selfState.z);
+  const zone = convenience.interiorContains?.(selfState.x,selfState.z) ? 'ร้านสะดวกซื้อชุมชน · ซอยร่มไม้' : world.getZoneName(selfState.x, selfState.z);
   if (zone !== lastZone) {
     lastZone = zone;
     locationLabel.textContent = zone;
@@ -1202,12 +1272,14 @@ function tick() {
   }
 
   // Smooth third-person follow camera
-  const followDistance = extras.inDiningRoom(selfState.x,selfState.z) ? Math.min(camDist,4.6) : camDist;
+  const inShop=convenience.interiorContains?.(selfState.x,selfState.z);
+  const followDistance = inShop ? Math.min(camDist,3.6) : extras.inDiningRoom(selfState.x,selfState.z) ? Math.min(camDist,4.6) : camDist;
   const camX = selfState.x + Math.sin(camYaw) * Math.cos(camPitch) * followDistance;
   const camY = selfState.y + 1.9 + Math.sin(camPitch) * followDistance;
   const camZ = selfState.z + Math.cos(camYaw) * Math.cos(camPitch) * followDistance;
   camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
   camera.lookAt(selfState.x, selfState.y + 1.45, selfState.z);
+  convenience.update(dt,camera,selfState);
 
   renderer.render(scene, camera);
 }

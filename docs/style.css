@@ -815,3 +815,9 @@ body.is-portrait .portrait-lock {
   .npc-talk-button {bottom: 76px;max-width: 52vw;font-size:12px;padding:5px 9px;}
   .interact-prompt {bottom:116px;max-width:52vw;white-space:normal;}
 }
+
+/* Optional shop wayfinding in the existing compact HUD. */
+.shop-guide-btn{font:inherit;color:#365343;background:#f4efcf;border:1px solid #82936d;border-radius:5px;padding:2px 7px;cursor:pointer;font-weight:700;white-space:nowrap}
+.shop-guide-btn[aria-pressed="true"]{background:#dce8bd;border-color:#506a48;color:#314333}
+.shop-guide-btn:focus-visible{outline:2px solid #345d41;outline-offset:2px}
+@media(max-height:480px) and (orientation:landscape){.shop-guide-btn{font-size:10px;padding:1px 4px}}
