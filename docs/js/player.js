@@ -457,6 +457,23 @@ export class PixelCharacter {
       left.x = mix(left.x, -1.12 + Math.sin(elapsed * 19) * .10, leanIn);
       right.x = mix(right.x, -1.15 - Math.sin(elapsed * 19) * .10, leanIn);
       left.z = -.47 * leanIn; right.z = .47 * leanIn;
+    } else if (action === 'order' || action === 'ticket') {
+      // Two hands: hold a small pad and write with short strokes.
+      left.x = mix(left.x, -1.04, leanIn); left.z = -.38 * leanIn;
+      right.x = mix(right.x, -.97 + Math.sin(elapsed * 17) * .12, leanIn); right.z = .41 * leanIn;
+    } else if (action === 'cook' || action === 'grill') {
+      left.x = mix(left.x, -.82, leanIn); left.z = -.16 * leanIn;
+      right.x = mix(right.x, -1.28 + Math.sin(elapsed * 13) * .24, leanIn);
+      right.z = .18 + Math.sin(elapsed * 8) * .17;
+    } else if (action === 'serve' || action === 'clear' || action === 'bag' || action === 'pickup') {
+      left.x = mix(left.x, -1.02, leanIn); right.x = mix(right.x, -1.05, leanIn);
+      left.z = -.30 * leanIn; right.z = .30 * leanIn;
+    } else if (action === 'scan' || action === 'cash' || action === 'change') {
+      left.x = mix(left.x, -.68, leanIn); right.x = mix(right.x, -1.42 + Math.sin(elapsed * 11) * .10, leanIn);
+      right.z = .32 * leanIn;
+    } else if (action === 'sweep') {
+      left.x = mix(left.x, -.92, leanIn); right.x = mix(right.x, -1.21, leanIn);
+      left.z = -.35 + .24 * Math.sin(elapsed * 8); right.z = .35 + .24 * Math.sin(elapsed * 8);
     } else if (action === 'door' || action === 'flush' || action === 'work') {
       const reach = action === 'work' ? leanIn * (.78 + .22 * Math.sin(elapsed * 10)) : leanIn;
       right.x = mix(right.x, action === 'door' ? -1.68 : -1.31, reach);

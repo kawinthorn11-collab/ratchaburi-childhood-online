@@ -76,7 +76,7 @@ function createSigns(){
     ['ยินดีต้อนรับ','WELCOME','modern']
   ];
   for(let i=0;i<signs.length;i++){const [title,subtitle,style]=signs[i];paintSignPanel(ctx,i%4*512,Math.floor(i/4)*176,512,176,{title,subtitle,style},b);}
-  return dimensionalSignMaterial(cv,height,{style:'modern'});
+  return dimensionalSignMaterial(cv,height,{style:'modern',side:THREE.FrontSide});
 }
 
 function createPackages(){
@@ -116,7 +116,13 @@ function signPlane(group,material,index,x,y,z,w,h,rotation=0){
   const g=new THREE.PlaneGeometry(w,h);
   const u=g.getAttribute('uv'),col=index%4,row=index>>2;
   for(let i=0;i<u.count;i++)u.setXY(i,(col+.012+u.getX(i)*.976)/4,(1-row+.014+u.getY(i)*.972)/2);
-  const m=new THREE.Mesh(g,material);m.position.set(x,y,z);m.rotation.y=rotation;group.add(m);return m;
+  const m=new THREE.Mesh(g,material);m.position.set(x,y,z);m.rotation.y=rotation;group.add(m);
+  if(index===2){ // Read the checkout sign correctly from both sides of the counter.
+    const back=new THREE.Mesh(g,material);
+    back.position.set(x-Math.sin(rotation)*.025,y,z-Math.cos(rotation)*.025);
+    back.rotation.y=rotation+Math.PI;group.add(back);
+  }
+  return m;
 }
 function geometryBatch(group,name,geometry,rows,material=LOW_COLORED){
   if(!rows.length)return null;
@@ -286,7 +292,7 @@ export function buildConvenienceV4(scene, world){
   const signs=createSigns();
   storefrontSign(front);
   signPlane(front,signs,7,0,2.57,6.374,1.25,.38);
-  signPlane(shell,signs,2,-4.39,2.14,3.94,1.19,.52,Math.PI/2);
+  signPlane(shell,signs,2,-4.39,2.63,3.94,1.19,.52,Math.PI/2);
   signPlane(shell,signs,3,4.80,2.59,-1.41,3.12,.34,-Math.PI/2);
   for(const [i,x,z] of [[4,-2.50,.47],[6,.22,.49],[5,2.94,.44]]) signPlane(shell,signs,i,x,1.92,z,.92,.38);
 

@@ -17,13 +17,17 @@ import { preloadSignFonts } from './signcraft.js';
 import { createLifeModel,createLifeHud } from './life-v5.js';
 import { buildBathroomsV5,createBathroomController } from './bathrooms-v5.js';
 import { createJobsV5 } from './jobs-v5.js';
+import { createWorkEffectsV6 } from './work-effects-v6.js';
 import { buildRobinsonLobbyV5 } from './robinson-lobby-v5.js';
 import { createLifeAudioV5 } from './life-audio-v5.js';
+import { createOrbitCamera, createJoystickInput, orbitPosition } from './camera-v6.js';
 import { restoreHeldMeal,persistHeldMeal,nutritionForDish,buyDish } from './food-life-v5.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
 const btnLockLandscape = document.getElementById('btn-lock-landscape');
+const btnAllowPortrait = document.getElementById('btn-allow-portrait');
+const portraitHint = document.getElementById('portrait-hint');
 const titleOverlay = document.getElementById('title-overlay');
 const hudTop = document.getElementById('hud-top');
 const hudBottom = document.getElementById('hud-bottom');
@@ -98,24 +102,39 @@ const touchBike = document.getElementById('touch-bike');
 const touchTandem = document.getElementById('touch-tandem');
 const touchEmote = document.getElementById('touch-emote');
 
-// --- Landscape-Only Enforcement ---
+// --- Rotate by choice, not by forcing unsupported browser APIs ---
+let portraitAllowed=false;
+try { portraitAllowed=sessionStorage.getItem('ratchaburi-portrait-ok')==='yes'; } catch (_) {}
 function checkOrientation() {
   const isPortrait = window.innerHeight > window.innerWidth;
   document.body.classList.toggle('is-portrait', isPortrait);
+  document.body.classList.toggle('portrait-allowed', portraitAllowed);
+}
+function allowPortrait() {
+  portraitAllowed=true;
+  try { sessionStorage.setItem('ratchaburi-portrait-ok','yes'); } catch (_) {}
+  checkOrientation();
 }
 checkOrientation();
 window.addEventListener('resize', checkOrientation);
 window.addEventListener('orientationchange', checkOrientation);
-
+btnAllowPortrait.addEventListener('click', allowPortrait);
 async function tryLockLandscape() {
+  // iPhone Safari does not support orientation lock; don't leave the
+  // player stuck at a fullscreen prompt that cannot work on their device.
+  if(typeof screen.orientation?.lock!=='function'){
+    portraitHint.textContent='เปิดการหมุนหน้าจอในศูนย์ควบคุมมือถือ แล้วหมุนเครื่อง หรือลองเล่นแนวตั้งต่อได้เลย';
+    return;
+  }
   try {
     if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
       await document.documentElement.requestFullscreen();
     }
-    if (screen.orientation && screen.orientation.lock) {
-      await screen.orientation.lock('landscape');
-    }
-  } catch (_) {}
+    await screen.orientation.lock('landscape');
+    portraitHint.textContent='หมุนโทรศัพท์เป็นแนวนอน หรือเลือกเล่นแนวตั้งต่อได้ทันที';
+  } catch (_) {
+    portraitHint.textContent='เบราว์เซอร์ล็อกแนวนอนไม่ได้ ปลดล็อกการหมุนหน้าจอในมือถือ หรือเลือกเล่นแนวตั้งต่อ';
+  }
   checkOrientation();
 }
 btnLockLandscape.addEventListener('click', tryLockLandscape);
@@ -229,16 +248,12 @@ selfAvatar.setHeldItem(selfState.held);
 const remotePlayers = new Map(); // id -> { avatar, name, targetX, targetY, targetZ, targetRot, moving, bike, riding_on, lastEmote, lastChat }
 
 // Camera state
-let camYaw = 0;
-let camPitch = 0.34;
-let camDist = 9.8;
-let isDraggingCam = false;
-let lastPointerX = 0;
-let lastPointerY = 0;
+const orbitCamera = createOrbitCamera();
+let cameraDistance=orbitCamera.distance;
 
 // Input state
 const keys = {};
-const joy = { active: false, id: null, dx: 0, dy: 0 };
+const joy = createJoystickInput();
 let lifeAction=null;
 let bathPhase=null;
 let bathCurrent=null;
@@ -248,7 +263,7 @@ function stopMovement(){
   if(selfState.bike){selfState.bike=false;selfAvatar.setBike(false);}
   selfState.moving=false;vel.x=vel.z=0;selfState.vy=0;selfState.y=0;
   for(const key of Object.keys(keys))keys[key]=false;
-  joy.active=false;joy.dx=joy.dy=0;joystickKnob.style.transform='';
+  resetJoystick();orbitCamera.cancel();
   if(joined)net.sendState(selfState,true);
 }
 function beginLifeAction(kind,duration=1.6,done){
@@ -278,8 +293,7 @@ const npcDialog = createNpcDialog({
     selfState.moving=false;
     vel.x=vel.z=0;
     for (const key of Object.keys(keys)) keys[key]=false;
-    joy.active=false; joy.dx=joy.dy=0;
-    joystickKnob.style.transform='';
+    resetJoystick();orbitCamera.cancel();
     net.sendState(selfState,true);
   }
 });
@@ -301,8 +315,7 @@ const shop=createShopV4({
     selfState.moving=false;
     vel.x=vel.z=0;
     for(const key of Object.keys(keys)) keys[key]=false;
-    joy.active=false;joy.dx=joy.dy=0;
-    joystickKnob.style.transform='';
+    resetJoystick();orbitCamera.cancel();
     net.sendState(selfState,true);
   }
 });
@@ -321,9 +334,38 @@ const bathroomController=createBathroomController({bathrooms,life,
   onSound:action=>lifeAudio.play(action.startsWith('door-')?'door':action),onLock:stopMovement,
   onUnlock:point=>{bathPhase=null;selfAvatar.group.visible=true;selfState.x=point.x;selfState.z=point.z;selfState.rot=point.rotationY??0;net.sendState(selfState,true);},
 });
+const workEffects=createWorkEffectsV6({scene,world,avatar:selfAvatar,store:convenience,musicBox});
 const jobs=createJobsV5({scene,world,store:convenience,life,
-  onNotice:text=>showToast(text,3400),onOpen:stopMovement,onClose:()=>{},
-  onTask:()=>{if(!lifeAction&&!bathroomController.isBusy&&!selfState.bike)beginLifeAction('work',.6);},
+  onNotice:text=>showToast(text,3400),
+  onOpen:info=>{
+    if(info?.kind==='service'&&info.jobId==='delivery'){
+      // A rider can confirm a delivery without being forcibly dismounted.
+      selfState.moving=false;vel.x=vel.z=0;
+      for(const key of Object.keys(keys))keys[key]=false;
+      resetJoystick();orbitCamera.cancel();net.sendState(selfState,true);
+    }else stopMovement();
+  },
+  onClose:()=>{},
+  onServiceEvent:event=>{
+    // Face the customer or equipment for deliberate work actions, never
+    // change the independent camera orbit or the player's held inventory.
+    const phase=event.phase;
+    let point;
+    if(event.jobId==='restaurant'){
+      if(['order','serve','clear','wait-eat'].includes(phase))point=event.customer;
+      if(['ticket','cook','collect'].includes(phase))point={x:39.58,z:-8.49};
+      if(['wash','rack'].includes(phase))point={x:35.68,z:-6.14};
+    }else if(event.jobId==='grocery'||event.jobId==='robinson'){
+      if(['customer','cash','change','receipt'].includes(phase))point=event.customer;
+      else if(['scan','bag','total'].includes(phase))point=event.jobId==='grocery'?{x:-37.9,z:-135.05}:{x:5.45,z:-1188.7};
+    }else if(event.jobId==='skewers'){
+      point=phase==='grill'?{x:44.4,z:15.90}:phase==='pack'?{x:43.28,z:15.9}:event.customer;
+    }
+    if(point&&event.kind!=='start'&&!selfState.moving&&!selfState.bike&&Math.hypot(point.x-selfState.x,point.z-selfState.z)>.08){
+      selfState.rot=Math.atan2(point.x-selfState.x,point.z-selfState.z);
+    }
+    workEffects.event(event);
+  },
 });
 jobActionButton?.addEventListener('click',()=>{if(joined&&!otherModal())jobs.interact(selfState);});
 const lifeHud=createLifeHud({life,onNotice:text=>{showToast(text,3600);lifeAudio.play('warning');},onGender:setCharacterGender,
@@ -809,7 +851,7 @@ chatForm.addEventListener('submit', (e) => {
 
 // --- Keyboard Controls ---
 window.addEventListener('keydown', (e) => {
-  if (otherModal()) return;
+  if (inputsBlocked()) return;
   if (document.activeElement?.matches('select, input, textarea') || (document.activeElement?.matches('button, summary') && (e.code === 'Space' || e.code === 'Enter'))) return;
   if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
     return;
@@ -848,55 +890,79 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
-// Pointer camera drag
+// Independent camera and joystick pointers, including multitouch on iOS.
+function inputsBlocked() {
+  return otherModal() || document.body.classList.contains('is-portrait') && !portraitAllowed
+    || !questModal.classList.contains('hidden') || !notebookModal.classList.contains('hidden')
+    || !connModal.classList.contains('hidden');
+}
+const capturePointer=(element,id)=>{try{element.setPointerCapture(id);}catch(_){}};
 canvas.addEventListener('pointerdown', (e) => {
-  if (!joined) return;
-  isDraggingCam = true;
-  lastPointerX = e.clientX;
-  lastPointerY = e.clientY;
+  if (!joined||inputsBlocked()||e.button>0||e.pointerId===joy.id) return;
+  if(orbitCamera.begin(e.pointerId,e.clientX,e.clientY,e.pointerType))capturePointer(canvas,e.pointerId);
 });
 window.addEventListener('pointermove', (e) => {
-  if (!isDraggingCam) return;
-  camYaw -= (e.clientX - lastPointerX) * 0.0055;
-  camPitch = Math.max(0.18, Math.min(0.82, camPitch + (e.clientY - lastPointerY) * 0.004));
-  lastPointerX = e.clientX;
-  lastPointerY = e.clientY;
+  if(inputsBlocked()) { orbitCamera.cancel(); return; }
+  orbitCamera.move(e.pointerId,e.clientX,e.clientY);
 });
-window.addEventListener('pointerup', () => { isDraggingCam = false; });
+const endCamera=e=>orbitCamera.end(e.pointerId);
+window.addEventListener('pointerup',endCamera);
+window.addEventListener('pointercancel',endCamera);
+canvas.addEventListener('lostpointercapture',endCamera);
+canvas.addEventListener('wheel',e=>{
+  if(!joined||inputsBlocked())return;
+  e.preventDefault();
+  orbitCamera.zoomBy(Math.sign(e.deltaY)*.45);
+},{passive:false});
 
-// Mobile Touch Joystick & Buttons
-function updateJoystick(tx, ty) {
-  const rect = joystickZone.getBoundingClientRect();
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
-  let dx = tx - cx;
-  let dy = ty - cy;
-  const maxR = 34;
-  const dist = Math.hypot(dx, dy);
-  if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
-  joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-  joy.dx = dx / maxR;
-  joy.dy = dy / maxR;
-}
-joystickZone.addEventListener('pointerdown', (e) => {
-  joy.active = true;
-  joy.id = e.pointerId;
-  joystickZone.setPointerCapture(e.pointerId);
-  updateJoystick(e.clientX, e.clientY);
-});
-joystickZone.addEventListener('pointermove', (e) => {
-  if (!joy.active || e.pointerId !== joy.id) return;
-  updateJoystick(e.clientX, e.clientY);
-});
-function resetJoystick() {
-  joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
-  joystickKnob.style.transform = 'translate(0px, 0px)';
-}
-joystickZone.addEventListener('pointerup', resetJoystick);
-joystickZone.addEventListener('pointercancel', resetJoystick);
+function resetCamera(){orbitCamera.reset(selfState.rot);}
+document.getElementById('btn-camera-reset').addEventListener('click',resetCamera);
+document.getElementById('btn-camera-near').addEventListener('click',()=>orbitCamera.zoomBy(-1.5));
+document.getElementById('btn-camera-far').addEventListener('click',()=>orbitCamera.zoomBy(1.5));
 
+// Mobile Touch Joystick: the active finger owns its own movement.
+function joystickGeometry(){
+  const rect=joystickZone.getBoundingClientRect();
+  return [rect.left+rect.width/2,rect.top+rect.height/2,Math.max(22,Math.min(34,rect.width*.34))];
+}
+function paintJoystick(){
+  const [, , maxR]=joystickGeometry();
+  joystickKnob.style.transform=`translate(${joy.dx*maxR}px, ${joy.dy*maxR}px)`;
+}
+joystickZone.addEventListener('pointerdown', e=>{
+  if(!joined||inputsBlocked()||e.button>0||e.pointerId===orbitCamera.pointerId)return;
+  if(!joy.begin(e.pointerId,e.clientX,e.clientY,...joystickGeometry()))return;
+  e.preventDefault();
+  capturePointer(joystickZone,e.pointerId);
+  paintJoystick();
+});
+window.addEventListener('pointermove',e=>{
+  if(!joy.active||e.pointerId!==joy.id)return;
+  if(inputsBlocked()){resetJoystick();return;}
+  if(joy.move(e.pointerId,e.clientX,e.clientY,...joystickGeometry()))paintJoystick();
+});
+function resetJoystick(){
+  joy.cancel();joystickKnob.style.transform='translate(0px, 0px)';
+}
+function endJoystick(e){if(joy.end(e.pointerId))paintJoystick();}
+window.addEventListener('pointerup',endJoystick);
+window.addEventListener('pointercancel',endJoystick);
+joystickZone.addEventListener('lostpointercapture',endJoystick);
+function clearInput(){
+  orbitCamera.cancel();resetJoystick();
+  for(const key of Object.keys(keys))keys[key]=false;
+}
+window.addEventListener('blur',clearInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput();});
+window.addEventListener('orientationchange',clearInput);
+let viewportW=window.innerWidth,viewportH=window.innerHeight;
+window.addEventListener('resize',()=>{
+  const w=window.innerWidth,h=window.innerHeight;
+  if(Math.abs(w-viewportW)>24||Math.abs(h-viewportH)>24) clearInput();
+  viewportW=w;viewportH=h;
+});
 touchJump.addEventListener('pointerdown', (e) => {
-  if(otherModal())return;
+  if(inputsBlocked())return;
   e.preventDefault();
   if (selfState.seated) leaveSeat();
   if (selfState.riding_on) dismountTandem();
@@ -959,8 +1025,7 @@ function openFoodMenu(stall, menu) {
   selfState.moving = false;
   vel.x = 0; vel.z = 0;
   for (const key of Object.keys(keys)) keys[key] = false;
-  joy.active = false; joy.dx = 0; joy.dy = 0;
-  joystickKnob.style.transform = '';
+  resetJoystick();orbitCamera.cancel();
   foodMenu.showModal();
   foodMenuItems.querySelector('button')?.focus();
 }
@@ -1051,6 +1116,7 @@ function moveWithCollision(dx,dz) {
 window.__GAME_DEBUG__ = {
   getState: () => ({
     selfState: { ...selfState },
+    camera: {...orbitCamera.getState(),actualDistance:cameraDistance,position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},joystick:{active:joy.active,dx:joy.dx,dy:joy.dy}},
     remoteCount: remotePlayers.size,
     netMode:net.mode,
     nearbyNpc:nearbyNpc?.id??null,
@@ -1139,8 +1205,8 @@ function tick() {
   extras.update(dt, elapsed, selfState.x, selfState.z);
 
   if (!joined) {
-    const orbitAngle = elapsed * 0.14;
-    camera.position.set(Math.sin(orbitAngle) * 20, 9.5, 4 + Math.cos(orbitAngle) * 18);
+    // Leave the join postcard on a still city view rather than a forced orbit.
+    camera.position.set(10, 9.5, 20);
     camera.lookAt(0, 3.6, 1.5);
     renderer.render(scene, camera);
     return;
@@ -1151,9 +1217,11 @@ function tick() {
   const exertion=selfState.moving?(selfState.bike?(sprinting?1:.62):(sprinting?.82:.22)):0;
   life.tick(lifeDt,{exertion,working});lifeHud.update(lifeDt);
   if(lifeAction){lifeAction.elapsed+=lifeDt;if(lifeAction.elapsed>=lifeAction.duration){const done=lifeAction.done;lifeAction=null;done?.();}}
-  // Camera keyboard rotate (Q / E)
-  if (keys.KeyQ) camYaw += dt * 1.8;
-  if (keys.BracketRight) camYaw -= dt * 1.8;
+  // Rotation only follows deliberate camera input, never avatar heading or other fingers.
+  if(!inputsBlocked()){
+    if (keys.KeyQ) orbitCamera.rotate(dt*1.8);
+    if (keys.BracketRight) orbitCamera.rotate(-dt*1.8);
+  }
 
   // Tandem passenger logic: follow the driver's bicycle rear rack!
   if (selfState.riding_on) {
@@ -1178,7 +1246,7 @@ function tick() {
     if (keys.KeyA || keys.ArrowLeft) inX -= 1;
     if (keys.KeyD || keys.ArrowRight) inX += 1;
     if (joy.active) { inX += joy.dx; inZ += joy.dy; }
-    if (otherModal()) { inX=0;inZ=0; }
+    if (inputsBlocked()) { inX=0;inZ=0; }
 
     const len = Math.hypot(inX, inZ);
     if (selfState.seated && len > 0.12) leaveSeat();
@@ -1187,8 +1255,8 @@ function tick() {
     if (selfState.moving) {
       const nx = inX / Math.max(1, len);
       const nz = inZ / Math.max(1, len);
-      const sinY = Math.sin(camYaw);
-      const cosY = Math.cos(camYaw);
+      const sinY = Math.sin(orbitCamera.yaw);
+      const cosY = Math.cos(orbitCamera.yaw);
       const worldDx = nx * cosY + nz * sinY;
       const worldDz = -nx * sinY + nz * cosY;
 
@@ -1227,8 +1295,9 @@ function tick() {
   bathCurrent=bathroomController.update(lifeDt,selfState);
   if(bathStatus){bathStatus.classList.toggle('hidden',!bathCurrent.busy);if(bathCurrent.busy){if(bathStatusLabel.textContent!==bathCurrent.label)bathStatusLabel.textContent=bathCurrent.label;bathStatusProgress.value=bathCurrent.progress;bathStatusPrivacy.textContent=bathCurrent.private?'มีฉากกั้นและประตูปิดเพื่อความเป็นส่วนตัว':'ทำความสะอาดและออกจากห้องน้ำ';}}
   jobs.update(lifeDt,selfState);
+  workEffects.update(jobs.active,lifeDt,selfState);
   const need=life.getState(),urge=Math.max(0,(Math.max(need.bladder,need.bowel)-74)/26);
-  const activePose=lifeAction?{action:lifeAction.kind,progress:lifeAction.elapsed/lifeAction.duration}:bathPhase?{action:bathPhase.phase.startsWith('door-')?'door':bathPhase.phase==='privacy'?'relief':bathPhase.phase,progress:bathCurrent?.progress??0}:{};
+  const activePose=lifeAction?{action:lifeAction.kind,progress:lifeAction.elapsed/lifeAction.duration}:bathPhase?{action:bathPhase.phase.startsWith('door-')?'door':bathPhase.phase==='privacy'?'relief':bathPhase.phase,progress:bathCurrent?.progress??0}:workEffects.getPose();
   selfAvatar.setLifePose({urge,...activePose});
   selfAvatar.group.position.set(selfState.x, selfState.y, selfState.z);
   selfAvatar.group.rotation.y = selfState.rot;
@@ -1414,13 +1483,14 @@ function tick() {
     touchTandem.textContent = 'ซ้อนท้าย';
   }
 
-  // Smooth third-person follow camera
+  // Anchor the orbit to the avatar each frame. Ease only distance when
+  // entering/exiting an interior: easing XYZ previously made yaw lag and drift.
   const inShop=convenience.interiorContains?.(selfState.x,selfState.z);
-  const followDistance = mallLobby.interiorContains(selfState.x,selfState.z) ? Math.min(camDist,4.2) : bathrooms.contains(selfState.x,selfState.z) ? Math.min(camDist,3.8) : inShop ? Math.min(camDist,3.6) : extras.inDiningRoom(selfState.x,selfState.z) ? Math.min(camDist,4.6) : camDist;
-  const camX = selfState.x + Math.sin(camYaw) * Math.cos(camPitch) * followDistance;
-  const camY = selfState.y + 1.9 + Math.sin(camPitch) * followDistance;
-  const camZ = selfState.z + Math.cos(camYaw) * Math.cos(camPitch) * followDistance;
-  camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
+  const roomLimit = mallLobby.interiorContains(selfState.x,selfState.z) ? 4.2 : bathrooms.contains(selfState.x,selfState.z) ? 3.8 : inShop ? 3.6 : extras.inDiningRoom(selfState.x,selfState.z) ? 4.6 : Infinity;
+  const followDistance = Math.min(orbitCamera.distance,roomLimit);
+  cameraDistance+=(followDistance-cameraDistance)*Math.min(1,dt*13);
+  const position=orbitPosition(selfState.x,selfState.y,selfState.z,orbitCamera.yaw,orbitCamera.pitch,cameraDistance);
+  camera.position.set(position.x,position.y,position.z);
   camera.lookAt(selfState.x, selfState.y + 1.45, selfState.z);
   convenience.update(dt,camera,selfState);
   mallLobby.update(dt,selfState,camera);

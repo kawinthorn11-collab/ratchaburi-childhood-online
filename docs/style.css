@@ -87,14 +87,8 @@ html, body {
   padding: 20px;
 }
 
-@media (orientation: portrait) {
-  .portrait-lock {
-    display: grid !important;
-  }
-}
-
-body.is-portrait .portrait-lock {
-  display: grid !important;
+body.is-portrait:not(.portrait-allowed) .portrait-lock {
+  display: grid;
 }
 
 .portrait-card {

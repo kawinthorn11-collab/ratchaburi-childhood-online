@@ -316,3 +316,21 @@ test('Robinson shift has three connected indoor stations beyond the existing pla
   lobby.update(.1,{x:0,z:0});
   assert.equal(lobby.root.parent,null,'moving far again removes all lobby descendants from scene traversal');
 });
+
+test('V6 service customers, work counters, kitchen sink and delivery stations have reachable interaction points',async()=>{
+  const {buildJobDefinitionsV6}=await import('../docs/js/service-jobs-v6.js');
+  const {world,store,baths,lobby}=makeWorld();
+  const collision=createCollisionWorld(world.colliders,(x,z)=>(world.isInsidePlayableArea(x,z)||store.contains(x,z)||baths.contains(x,z)||lobby.contains(x,z))&&baths.canEnter(x,z,'male'));
+  for(const job of buildJobDefinitionsV6(JOBS_V5)){
+    const entries=[['start',job.start],...Object.entries(job.servicePoints)];
+    for(const [key,pt] of entries){
+      let candidates=0;
+      const r=job.id==='delivery'&&['check','handoff'].includes(key)?.60:.45;
+      for(let ix=-5;ix<=5;ix++)for(let iz=-5;iz<=5;iz++){
+        const dx=ix*.24,dz=iz*.24;
+        if(Math.hypot(dx,dz)<=1.34&&!collision.isBlocked(pt.x+dx,pt.z+dz,r))candidates++;
+      }
+      assert.ok(candidates>=3,job.id+' '+key+' '+JSON.stringify(pt)+' needs several accessible positions');
+    }
+  }
+});

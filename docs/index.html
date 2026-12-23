@@ -9,10 +9,10 @@
 </head>
 <body>
   <div id="game-root">
-    <canvas id="game-canvas" aria-label="ฉากเกมเมืองราชบุรี 3D สเกล 1:1"></canvas>
+    <canvas id="game-canvas" aria-label="ฉากเกมเมืองราชบุรี 3D · ลากเพื่อมองรอบทิศทาง"></canvas>
 
-    <!-- Landscape-Only Lock Overlay (shown automatically on portrait screens) -->
-    <div id="portrait-lock" class="portrait-lock" role="alertdialog" aria-modal="true" aria-label="กรุณาหมุนหน้าจอเป็นแนวนอน">
+    <!-- Device rotation helper; player can continue in either orientation. -->
+    <div id="portrait-lock" class="portrait-lock" role="alertdialog" aria-modal="true" aria-label="เลือกรูปแบบหน้าจอ">
       <div class="wood-box portrait-card">
         <div class="rotate-icon" aria-hidden="true">
           <svg viewBox="0 0 48 48" width="52" height="52">
@@ -21,9 +21,11 @@
             <path d="M38 18a14 14 0 0 1 2 16m0 0l-5-2m5 2l2-5" fill="none" stroke="#b97218" stroke-width="3" stroke-linecap="round"/>
           </svg>
         </div>
-        <h2>กรุณาหมุนหน้าจอเป็นแนวนอน</h2>
-        <p>เกมเมืองราชบุรีสเกล 1:1 ออกแบบให้เล่นแบบแนวนอน (Landscape) เท่านั้น เพื่อให้เห็นถนน แลนด์มาร์ก และปุ่มบังคับครบถ้วน</p>
-        <button id="btn-lock-landscape" class="classic-btn large">เปิดเต็มจอและล็อกแนวนอน</button>
+        <h2>เที่ยวเมืองราชบุรีในมุมของคุณ</h2>
+        <p>แนะนำหน้าจอแนวนอนสำหรับมองเห็นเมืองกว้างขึ้น หมุนมือถือได้เลย หรือเลือกเล่นแนวตั้งโดยไม่ต้องล็อกหน้าจอ</p>
+        <button id="btn-lock-landscape" class="classic-btn large">ลองตั้งเป็นแนวนอน</button>
+        <button id="btn-allow-portrait" class="classic-btn large leaf">เล่นแนวตั้งต่อ</button>
+        <p id="portrait-hint" role="status" aria-live="polite">หากหมุนไม่สำเร็จ ให้ปลดล็อกการหมุนหน้าจอในมือถือ</p>
       </div>
     </div>
 
@@ -95,6 +97,14 @@
         <button id="btn-conn" class="classic-icon-btn" title="สถานะเซิร์ฟเวอร์รวม Rust" aria-label="ดูสถานะการเชื่อมต่อ">
           ออนไลน์ <span class="conn-dot" id="conn-dot"></span>
         </button>
+        <div class="camera-settings">
+          <span class="camera-settings-hint">ลากฉากเพื่อหมุนมอง 360°</span>
+          <div class="camera-settings-controls">
+            <button type="button" id="btn-camera-near" class="classic-icon-btn" aria-label="ซูมกล้องเข้า">− ระยะ</button>
+            <button type="button" id="btn-camera-far" class="classic-icon-btn" aria-label="ซูมกล้องออก">+ ระยะ</button>
+          </div>
+          <button type="button" id="btn-camera-reset" class="classic-icon-btn" aria-label="ตั้งกล้องกลับด้านหลังตัวละคร">↺ กลับมุมกล้อง</button>
+        </div>
       </div>
       </details>
     </header>
@@ -162,7 +172,7 @@
       </div></div></details>
     </footer>
 
-    <!-- Mobile Landscape Touch Controls -->
+    <!-- Mobile Touch Controls (both screen orientations) -->
     <div id="mobile-controls" class="mobile-controls hud-hidden">
       <div id="joystick-zone" class="joystick-zone" aria-label="ปุ่มบังคับทิศทาง">
         <div class="joystick-base">

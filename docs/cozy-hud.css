@@ -88,3 +88,35 @@
  .hud-left-stack {width:265px;max-width:50vw}
  .cozy-town-panel {max-height:calc(100dvh - 60px);overflow:auto}
 }
+
+/* Pointer-owned camera gestures: only the canvas and joystick trap drags. */
+#game-canvas,.joystick-zone,.touch-btn{touch-action:none;user-select:none;-webkit-user-select:none}
+.camera-settings{grid-column:1/-1;display:grid;gap:5px;border-top:1px solid #e4d7b9;padding-top:6px}
+.camera-settings-hint{font-size:11px;text-align:center;color:#65805a}
+.camera-settings-controls{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#portrait-lock .portrait-card{border:1px solid #dccbac;outline:none;border-radius:22px;box-shadow:0 14px 45px #2b3b3160;color:#405942;background:#fff9eb}
+#portrait-lock .classic-btn{border:0;border-radius:12px;text-shadow:none;background:#e6ead5;color:#405942;box-shadow:none;min-height:44px}
+#portrait-lock .classic-btn.leaf{background:#719763;color:white}
+#portrait-hint{margin:12px 0 0;font-size:12px;line-height:1.5;color:#596c52}
+@media (prefers-reduced-motion:reduce){.rotate-icon{animation:none}}
+@media(orientation:portrait){
+  body.portrait-allowed #hud-top{gap:5px}
+  body.portrait-allowed .hud-left-stack{width:calc(100% - 92px);max-width:none}
+  body.portrait-allowed .cozy-menu>summary{width:85px;padding:6px;font-size:10px;gap:3px}
+  body.portrait-allowed .cozy-menu>summary>svg{width:17px;height:17px;flex-basis:17px}
+  body.portrait-allowed .cozy-menu-panel{max-height:calc(100dvh - 70px);overflow-y:auto}
+  body.portrait-allowed .cozy-town-panel{max-height:calc(100dvh - 80px);overflow-y:auto}
+  body.portrait-allowed #hud-bottom{bottom:max(116px,calc(env(safe-area-inset-bottom) + 104px))}
+  body.portrait-allowed .tandem-prompt{bottom:165px;max-width:86vw}
+  body.portrait-allowed .interact-prompt{bottom:209px}
+  body.portrait-allowed .npc-talk-button{bottom:251px}
+  body.portrait-allowed .life-consume-button{bottom:293px}
+  body.portrait-allowed .job-action-button{bottom:165px;right:8px;max-width:42vw}
+  body.portrait-allowed .toast-banner{top:143px;max-width:85vw}
+  body.portrait-allowed .postcard-grid{grid-template-columns:minmax(0,1fr);gap:5px}
+  body.portrait-allowed .postcard-window{padding:13px 16px}
+  body.portrait-allowed .cozy-social-panel{max-height:calc(100dvh - 164px)}
+}
+/* Expanded controls must be above the mobile movement buttons, otherwise
+   the joystick/action layer can swallow the lower camera menu controls. */
+#hud-top:has(.cozy-disclosure[open]), #hud-bottom:has(.cozy-disclosure[open]) {z-index:33}

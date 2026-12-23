@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CAMERA_V6, createOrbitCamera, createJoystickInput, orbitPosition, normalizeYaw } from '../docs/js/camera-v6.js';
+
+const approx=(a,b)=>assert.ok(Math.abs(a-b)<1e-10, `${a} not equal ${b}`);
+test('camera ignores joystick movement and lift; both fingers work simultaneously',()=>{
+  const camera=createOrbitCamera(),joy=createJoystickInput();
+  assert.equal(joy.begin(1,20,20,50,50,34),true);
+  assert.equal(camera.begin(2,180,120,'touch'),true);
+  const initial=camera.getState();
+  assert.equal(camera.move(1,20,180),false);
+  assert.equal(camera.end(1),false);
+  assert.deepEqual(camera.getState(),initial);
+  assert.equal(joy.move(1,50,20,50,50,34),true);
+  assert.equal(camera.move(2,225,136),true);
+  approx(joy.dx,0); approx(joy.dy,-30/34);
+  assert.notEqual(camera.yaw,initial.yaw);
+  const beforeRelease=camera.getState();
+  assert.equal(joy.end(2),false);
+  assert.equal(joy.end(1),true);
+  assert.equal(joy.active,false);
+  assert.deepEqual(camera.getState(),beforeRelease);
+  assert.equal(camera.move(2,270,150),true);
+  assert.equal(camera.end(2),true);
+  assert.equal(camera.pointerId,null);
+});
+test('tap jitter does not rotate, second canvas finger cannot steal ownership, cancel prevents ghost motion',()=>{
+  const camera=createOrbitCamera();
+  assert.equal(camera.begin(2,100,100,'touch'),true);
+  assert.equal(camera.begin(3,150,100,'touch'),false);
+  assert.equal(camera.move(2,103,104),false);
+  assert.equal(camera.yaw,0);
+  assert.equal(camera.move(3,140,130),false);
+  assert.equal(camera.end(3),false);
+  assert.equal(camera.move(2,110,100),true);
+  approx(camera.yaw,-0.1);
+  camera.cancel();
+  const before=camera.getState();
+  assert.equal(camera.move(2,999,999),false);
+  assert.deepEqual(camera.getState(),before);
+  assert.equal(camera.begin(4,200,100,'mouse'),true);
+  assert.equal(camera.move(4,210,100),true);
+  approx(camera.yaw,-0.16);
+});
+test('free 360° orbit, near-ground to overhead pitch, bounded zoom and explicit reset behind avatar',()=>{
+  const camera=createOrbitCamera();
+  camera.rotate(Math.PI*8+Math.PI/4,10);
+  approx(camera.yaw,Math.PI/4);
+  assert.equal(camera.pitch,CAMERA_V6.maxPitch);
+  camera.rotate(0,-10);assert.equal(camera.pitch,CAMERA_V6.minPitch);
+  camera.zoomBy(-100);assert.equal(camera.distance,CAMERA_V6.minDistance);
+  camera.zoomBy(100);assert.equal(camera.distance,CAMERA_V6.maxDistance);
+  camera.reset(Math.PI/2);
+  approx(camera.yaw,-Math.PI/2);
+  assert.equal(camera.pitch,CAMERA_V6.pitch);
+  assert.equal(camera.distance,CAMERA_V6.distance);
+  approx(normalizeYaw(-7*Math.PI/3),-Math.PI/3);
+});
+test('orbit position translates exactly with avatar, independent of avatar heading or velocity',()=>{
+  const a=orbitPosition(0,0,0,.88,.43,8);
+  const b=orbitPosition(-20,3,42,.88,.43,8);
+  approx(b.x-a.x,-20);approx(b.y-a.y,3);approx(b.z-a.z,42);
+});
+test('joystick clamps to radius, ignores second finger and clears on cancel',()=>{
+  const joy=createJoystickInput();
+  assert.equal(joy.begin(10,60,50,50,50,30),true);
+  approx(joy.dx,1/3);approx(joy.dy,0);
+  assert.equal(joy.begin(11,100,100,50,50,30),false);
+  assert.equal(joy.move(11,50,50,50,50,30),false);
+  assert.equal(joy.move(10,100,100,50,50,30),true);
+  approx(Math.hypot(joy.dx,joy.dy),1);
+  assert.equal(joy.end(11),false);
+  joy.cancel();
+  assert.equal(joy.id,null);assert.equal(joy.dx,0);assert.equal(joy.dy,0);
+  assert.equal(joy.move(10,20,20,50,50,30),false);
+});

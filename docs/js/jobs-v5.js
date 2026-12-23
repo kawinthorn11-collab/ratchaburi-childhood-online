@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { buildJobDefinitionsV6, createJobShiftV6 } from './service-jobs-v6.js';
 
 const station = (label,x,z,rides=0) => Object.freeze({label,x,z,rides});
 export const JOBS_V5 = Object.freeze([
@@ -129,66 +130,158 @@ function badge(scene,x,z,label,color) {
 }
 const money = x => (x/100).toFixed(2);
 
-export function createJobsV5({scene,world,store,life,onNotice=()=>{},onOpen=()=>{},onClose=()=>{},onTask=()=>{},duration=MIN_DURATION,wage=JOB_WAGE_V5}={}) {
-  const oldHUD=document.getElementById('jobs-v5-hud');
-  oldHUD?.remove();
-  const dialog=document.createElement('dialog');
-  dialog.id='jobs-v5-list';dialog.setAttribute('aria-labelledby','jobs-v5-heading');
-  Object.assign(dialog.style,{width:'min(92vw, 34rem)',maxHeight:'82dvh',overflow:'auto',background:'#17302d',color:'#fff3d5',padding:'1rem',border:'1px solid #bf955a',borderRadius:'15px',zIndex:50});
-  const head=document.createElement('h2');head.id='jobs-v5-heading';head.textContent='งานในราชบุรี';
-  const note=document.createElement('p');
-  note.textContent='ครบทุกขั้นและรอครบกะ '+duration+' วินาที รับ '+money(wage)+' บาทในเกม • ไม่ใช่เงินจริง';
-  const list=document.createElement('div');list.setAttribute('role','list');
-  const closeButton=document.createElement('button');closeButton.type='button';closeButton.textContent='ปิดรายการงาน';
-  closeButton.style.cssText='min-height:44px;margin-top:10px';
-  dialog.append(head,note,list,closeButton);document.body.append(dialog);
-  const hud=document.createElement('aside');hud.id='jobs-v5-hud';hud.setAttribute('aria-label','สถานะกะงาน');
-  hud.style.cssText='position:fixed;top:max(68px,env(safe-area-inset-top));right:10px;width:min(45vw,265px);z-index:12;padding:8px;background:#152925ed;color:#fff5d9;border-radius:10px;font:600 12px/1.35 system-ui';
-  const hudTitle=document.createElement('strong'), hudStep=document.createElement('div'), hudTime=document.createElement('div');
-  const quitButton=document.createElement('button');quitButton.type='button';quitButton.textContent='ออกจากกะ';quitButton.style.cssText='min-height:44px;margin-top:4px';
-  hudStep.setAttribute('aria-live','polite');hud.append(hudTitle,hudStep,hudTime,quitButton);hud.hidden=true;document.body.append(hud);
-  let lastPlayer=null, lastSig='', currentPrompt='';
-  const engine=createJobShiftV5({duration,wage,earn:n=>life.earnSatang(n),notify:onNotice,task:onTask});
-  const starts=scene?JOBS_V5.map(j=>badge(scene,j.steps[0].x,j.steps[0].z,j.title,j.color)):[];
-  const objective=scene?badge(scene,0,0,'จุดทำงาน',0xffcc77):null;
+// The public controller name is kept so V5 saves/other gameplay modules do not
+// need migrating; the live controller now exclusively runs service-work V6.
+export function createJobsV5({scene,world,store,life,onNotice=()=>{},onOpen=()=>{},onClose=()=>{},onTask=()=>{},onServiceEvent=()=>{},onServiceState=()=>{},duration=MIN_DURATION,wage=JOB_WAGE_V5}={}) {
+  for(const id of ['jobs-v5-hud','jobs-v5-list','jobs-v6-task','jobs-v6-style'])document.getElementById(id)?.remove();
+  const jobs=buildJobDefinitionsV6(JOBS_V5);
+  const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;};
+  const button=(text,cls='work-button')=>{const b=el('button',cls,text);b.type='button';return b;};
+  const style=el('style');style.id='jobs-v6-style';style.textContent=`
+  .work-dialog{width:min(91vw,35rem);max-height:min(88dvh,35rem);overflow:auto;color:#35483d;background:#fff8e9;border:1px solid #d0be94;border-radius:18px;padding:14px 16px;box-shadow:0 12px 45px #182d3255;font:600 14px/1.45 system-ui;margin:auto}
+  .work-dialog::backdrop{background:rgba(28,45,40,.25)}
+  #jobs-v6-task{position:fixed;inset:auto auto auto 12px;top:50%;transform:translateY(-50%);margin:0;width:min(390px,43vw);max-height:82dvh}
+  #jobs-v6-task::backdrop{background:rgba(28,45,40,.12)}
+  @media(orientation:portrait){#jobs-v6-task{inset:auto 8px 115px;transform:none;width:auto;max-height:62dvh}.work-hud{top:132px!important;width:min(68vw,240px)!important}}
+  .work-dialog h2{font-size:20px;color:#415f46;margin:0 0 4px;font-weight:800}
+  .work-dialog p{margin:4px 0 9px}
+  .work-kicker{font-size:12px;letter-spacing:.02em;color:#887649}
+  .work-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .work-button{font:700 13px/1.35 system-ui;color:#30493d;background:#e3ecd7;border:1px solid #b2cba0;min-height:40px;border-radius:12px;padding:7px 12px;margin:2px 0;cursor:pointer;text-align:left}
+  .work-button:hover,.work-button:focus-visible{background:#d4e8c6;outline:2px solid #91b374;outline-offset:1px}
+  .work-button.secondary{background:#f9efcf;border-color:#d3c196;color:#73572c}
+  .work-button:disabled{opacity:.55;cursor:default}
+  .work-list,.work-choices{display:grid;grid-template-columns:1fr;gap:4px}
+  .work-choices{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .work-receipt{background:#fffdf7;border:1px dashed #bcaa83;padding:7px 10px;border-radius:10px;font-size:13px;margin:6px 0;white-space:pre-wrap}
+  .work-feedback{font-size:12px;color:#985638;min-height:1.2em;margin:3px 0}
+  .work-meter{height:11px;accent-color:#769c70;width:100%;display:block}
+  .work-hud{position:fixed;top:max(68px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));width:min(38vw,255px);z-index:12;padding:8px 10px;border:1px solid #becba2;background:#fff7e8ed;color:#3d5548;border-radius:14px;font:600 12px/1.3 system-ui;box-shadow:0 4px 10px #2b44232a}
+  .work-hud[hidden],.work-meter[hidden],.work-button[hidden]{display:none!important}
+  .work-hud strong{color:#486843;font-weight:800}
+  .work-hud button{font-size:11px;min-height:30px;margin:4px 4px 0 0;padding:4px 7px}
+  @media(max-height:490px) and (orientation:landscape){.work-dialog{width:min(76vw,35rem);max-height:88dvh;padding:9px 13px;font-size:12px}.work-dialog h2{font-size:17px}.work-dialog .work-button{min-height:36px;font-size:12px}.work-list{grid-template-columns:repeat(2,minmax(0,1fr))}.work-hud{width:min(31vw,225px);font-size:11px;top:max(53px,env(safe-area-inset-top));padding:5px 7px}.work-hud button{min-height:29px}}
+  `;document.head.append(style);
+  const dialog=el('dialog','work-dialog');dialog.id='jobs-v5-list';dialog.setAttribute('aria-labelledby','jobs-v5-heading');
+  const head=el('div','work-head'),title=el('h2',null,'งานในราชบุรี');title.id='jobs-v5-heading';
+  const closeButton=button('ปิดรายการงาน','work-button secondary');head.append(title,closeButton);
+  const note=el('p',null,'รับลูกค้าและทำงานให้ครบกะ '+duration+' วินาที • ค่าจ้าง '+money(wage)+' บาทในเกม ไม่ใช่เงินจริง');
+  const list=el('div','work-list');list.setAttribute('role','list');
+  dialog.append(head,note,list);document.body.append(dialog);
+  const actionDialog=el('dialog','work-dialog');actionDialog.id='jobs-v6-task';actionDialog.setAttribute('aria-labelledby','jobs-v6-task-title');
+  const actionHead=el('div','work-head'),titleBox=el('div'),kicker=el('div','work-kicker'),taskTitle=el('h2');taskTitle.id='jobs-v6-task-title';
+  titleBox.append(kicker,taskTitle);
+  const actionClose=button('กลับไปเดิน','work-button secondary');
+  actionHead.append(titleBox,actionClose);
+  const details=el('p'),ledger=el('div','work-receipt'),choices=el('div','work-choices'),progress=el('progress','work-meter'),feedback=el('div','work-feedback');
+  progress.max=1;progress.value=0;progress.hidden=true;progress.setAttribute('aria-label','ความคืบหน้างาน');
+  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+  actionDialog.append(actionHead,details,ledger,choices,progress,feedback);document.body.append(actionDialog);
+  const hud=el('aside','work-hud');hud.id='jobs-v5-hud';hud.setAttribute('aria-label','สถานะกะงาน');hud.hidden=true;
+  const hudTitle=el('strong'),hudStep=el('div'),hudTime=el('div'),hudProgress=el('progress','work-meter');
+  hudProgress.max=1;hudProgress.hidden=true;
+  const quitButton=button('ออกจากกะ','work-button secondary'),nextButton=button('รับรอบถัดไป');
+  nextButton.hidden=true;
+  hudStep.setAttribute('aria-live','polite');hud.append(hudTitle,hudStep,hudTime,hudProgress,quitButton,nextButton);document.body.append(hud);
+  let lastPlayer=null,lastSig='',actionSig='',currentPrompt='',wasActive=false;
+  const engine=createJobShiftV6({jobs,duration,wage,earn:n=>life.earnSatang(n),notify:onNotice,task:onTask,onServiceEvent});
+  const starts=scene?jobs.map(j=>badge(scene,j.start.x,j.start.z,j.title,j.color)):[];
+  const objective=scene?badge(scene,0,0,'จุดบริการ',0xffcc77):null;
   if(objective)objective.visible=false;
-  function render() {
-    const state=engine.getState(), step=state?.step;
+  function closeAction(){if(actionDialog.open)actionDialog.close();actionSig='';}
+  function openAction(){
+    const s=engine.getState();if(!s?.step||s.step.automatic)return false;
+    if(!actionDialog.open){actionDialog.showModal();onOpen({kind:'service',jobId:s.id,phase:s.phase});}
+    actionSig='';feedback.textContent='';renderAction(s);return true;
+  }
+  function receiptText(s) {
+    const o=s.order,shop=s.id==='grocery'||s.id==='robinson';
+    if(shop) {
+      const rows=o.items.map((item,i)=>(i<s.scannedCount?'✓ ': '○ ')+item.name+' ×'+item.qty+'  '+item.price+' บ.').join('\n');
+      return 'ตะกร้าลูกค้า · '+s.customer.name+'\n'+rows+'\nยอดสแกน '+(o.scannedTotal||0)+' บ. • ใส่ถุง '+s.baggedCount+'/'+o.items.length+
+        (s.received?'\nเงินรับ '+s.received+' บ.':'')+(s.phase==='receipt'?' • เงินทอน '+s.changeGiven+' บ.':'');
+    }
+    if(s.id==='restaurant')return 'ใบสั่งอาหาร · '+s.customer.table+'\n'+s.customer.name+' : '+(s.phase==='order'?'ฟังคำสั่งลูกค้า':o.label)+'\n'+(s.carried?'สถานะ: '+({'ticket':'ถือใบสั่ง','meal':'ถือจานอาหาร','dishes':'ถือจานใช้แล้ว','clean-dishes':'ถือจานล้างสะอาด'}[s.carried]||s.carried):'');
+    if(s.id==='skewers')return 'ออเดอร์ '+o.label+' · '+o.total+' บ.\n'+(s.received?'เงินรับ '+s.received+' บ.':'ราคาไม้ละ 5 บ.');
+    if(s.id==='delivery')return 'ฉลากพัสดุ · '+o.label+'\nผู้รับ '+o.recipient+' • รหัส '+o.code+(s.step?.rides?'\nระยะปั่น '+Math.min(s.step.rides,Math.floor(s.ridden))+'/'+s.step.rides+' ม.':'');
+    return 'ขยะเก็บแล้ว '+s.collectCount+'/'+o.items.length+' • แยกแล้ว '+s.placedCount+'/'+o.items.length;
+  }
+  function renderAction(s){
+    if(!actionDialog.open)return;
+    if(!s?.step||s.step.automatic||(!s.actionRunning&&!near(lastPlayer,s.step,1.36))){closeAction();return;}
+    const st=s.step,sig=s.customerIndex+':'+s.index+':'+s.actionRunning;
+    if(sig!==actionSig){
+      actionSig=sig;kicker.textContent=s.title+' · ขั้นตอน '+(s.index+1)+'/'+s.total;taskTitle.textContent=st.label;
+      details.textContent=s.actionRunning?(st.progressLabel||'กำลังทำงาน…'):st.detail;
+      ledger.textContent=receiptText(s);choices.replaceChildren();feedback.textContent='';
+      for(const opt of st.choices||[]) {
+        const b=button(opt.label);b.disabled=s.actionRunning;
+        b.addEventListener('click',()=>{
+          if(engine.getState()?.index!==s.index||engine.getState()?.customerIndex!==s.customerIndex)return;
+          const result=engine.perform(opt.id,lastPlayer);
+          if(!result.ok){feedback.textContent=result.message;b.focus();return;}
+          const after=engine.getState();
+          if(result.running){closeAction();render();return;}
+          if(!after||after.step?.automatic||!after.step||!near(lastPlayer,after.step,1.36))closeAction();
+          render();
+        });
+        choices.append(b);
+      }
+    }
+    progress.hidden=!s.actionRunning;progress.value=s.actionProgress;
+  }
+  function render(){
+    const state=engine.getState(),step=state?.step;
     if(objective) {
-      objective.visible=!!step;
+      objective.visible=!!step&&!step.automatic;
       if(step){objective.position.set(step.x,.23,step.z);objective.userData.label.visible=!near(lastPlayer,step,2.5);}
     }
-    for(let i=0;i<starts.length;i++) {
-      starts[i].visible=!state && near(lastPlayer,JOBS_V5[i].steps[0],44);
-      starts[i].userData.label.visible=!near(lastPlayer,JOBS_V5[i].steps[0],2.5);
+    for(let i=0;i<starts.length;i++){
+      starts[i].visible=!state&&near(lastPlayer,jobs[i].start,44);
+      starts[i].userData.label.visible=!near(lastPlayer,jobs[i].start,2.5);
     }
     currentPrompt=engine.promptAt(lastPlayer);
+    renderAction(state);
     const ticks=state?Math.ceil(state.remaining):0;
-    const sig=state ? state.id+':'+state.index+':'+ticks+':'+Math.floor(state.ridden) : '';
-    if(sig===lastSig)return;
-    lastSig=sig;hud.hidden=!state;
+    const sig=state?state.id+':'+state.index+':'+ticks+':'+Math.floor(state.ridden)+':'+state.actionRunning+':'+state.customerIndex:'';
+    hudProgress.hidden=!(state?.actionRunning||step?.automatic);
+    if(state)hudProgress.value=state.actionProgress;
+    if(sig===lastSig)return;lastSig=sig;hud.hidden=!state;
     if(!state)return;
-    hudTitle.textContent=state.title;
+    hudTitle.textContent=state.title+' · '+state.completedOrders+' รายการสำเร็จ';
     const detail=step?.rides?' • ปั่น '+Math.min(step.rides,Math.floor(state.ridden))+'/'+step.rides+' ม.':'';
-    hudStep.textContent=step?(state.index+1)+'/'+state.total+' '+step.label+detail:'ทำครบแล้ว รอให้ครบเวลากะ';
-    hudTime.textContent='เหลือเวลา '+ticks+' วินาที';
+    hudStep.textContent=step?(state.index+1)+'/'+state.total+' '+step.label+detail:'ลูกค้าได้รับบริการแล้ว • รอครบกะหรือรับรอบใหม่';
+    hudTime.textContent='เหลือเวลากะ '+ticks+' วินาที | '+money(wage)+' บ.';
+    nextButton.hidden=!state.waiting;
   }
-  for(const job of JOBS_V5) {
-    const row=document.createElement('div');row.setAttribute('role','listitem');row.style.marginBottom='8px';
-    const b=document.createElement('button');b.type='button';b.style.cssText='min-height:44px;width:100%;text-align:left;padding:8px';
-    b.textContent=job.title+' · '+job.where;
+  const descriptions={restaurant:'จดออเดอร์ → ทำอาหาร → เสิร์ฟ → ล้างจาน',skewers:'รับจำนวนไม้ → ปิ้ง → แพ็ก → รับเงินและทอน',grocery:'รับตะกร้า → สแกน → ใส่ถุง → คิดเงินและทอน',robinson:'รับลูกค้า → คิดเงินสินค้า → ใบเสร็จ',delivery:'ตรวจฉลาก → ปั่นจักรยาน → ส่งให้ผู้รับ',cleaning:'เก็บขยะ → แยกประเภท → กวาดทางเดิน'};
+  for(const job of jobs){
+    const row=el('div');row.setAttribute('role','listitem');const b=button(job.title+' · '+job.where);
+    b.style.width='100%';b.append(el('div','work-kicker',descriptions[job.id]));
     b.addEventListener('click',()=>{
-      if(engine.start(job.id,lastPlayer)) { close();render(); }
-      else {onNotice(engine.getState()?'จบกะปัจจุบันก่อนเริ่มงานใหม่':'ไปที่ป้ายงานก่อน: '+job.where);close();}
+      if(engine.start(job.id,lastPlayer)){close();render();if(near(lastPlayer,engine.getState()?.step,1.36))openAction();}
+      else{onNotice(engine.getState()?'จบกะปัจจุบันก่อนเริ่มงานใหม่':'ไปที่ป้ายงานก่อน: '+job.where);close();}
     });
     row.append(b);list.append(row);
   }
-  function open(){if(dialog.open)return;dialog.showModal();onOpen();}
+  function open(){
+    if(actionDialog.open||dialog.open)return;
+    const s=engine.getState();
+    if(s?.actionRunning){onNotice('กำลังทำงานอยู่ • อยู่ใกล้อุปกรณ์จนแถบเสร็จ');return;}
+    if(s?.step&&near(lastPlayer,s.step,1.36)&&!s.step.automatic){if(s.step.rides&&(!isDriver(lastPlayer)||s.ridden+.001<s.step.rides)){onNotice('ต้องปั่นจักรยานให้ครบระยะก่อนส่ง');return;}openAction();return;}
+    if(s){onNotice(s.waiting?'บริการครบแล้ว รอจบกะหรือรับรอบใหม่':'ทำงานปัจจุบันให้เสร็จก่อน: '+s.step.label);return;}
+    dialog.showModal();onOpen({kind:'list'});
+  }
   function close(){if(dialog.open)dialog.close();}
-  dialog.addEventListener('close',onClose);
-  closeButton.addEventListener('click',close);
-  quitButton.addEventListener('click',()=>{engine.quit();render();});
-  return {open,close,quit(){const did=engine.quit();render();return did;},interact(p){lastPlayer=p;const used=engine.interact(p);render();return used;},
-    update(dt,p){lastPlayer=p;engine.update(dt,p);render();},get isOpen(){return dialog.open;},
-    get active(){return engine.getState();},get prompt(){return currentPrompt;},getState:engine.getState};
+  dialog.addEventListener('close',onClose);actionDialog.addEventListener('close',onClose);closeButton.addEventListener('click',close);actionClose.addEventListener('click',closeAction);
+  quitButton.addEventListener('click',()=>{engine.quit();closeAction();render();});
+  nextButton.addEventListener('click',()=>{const result=engine.perform('next-customer',lastPlayer);if(!result.ok)onNotice(result.message);render();});
+  return {
+    open,close(){close();closeAction();},
+    quit(){const did=engine.quit();closeAction();render();return did;},
+    interact(p){lastPlayer=p;const result=engine.interact(p);render();if(result==='action')openAction();if(result==='started'&&near(p,engine.getState()?.step,1.36))openAction();return !!result;},
+    update(dt,p){lastPlayer=p;engine.update(dt,p);const state=engine.getState();if(state||wasActive)onServiceState(state,dt,p);wasActive=!!state;render();},
+    get isOpen(){return dialog.open||actionDialog.open;},
+    get active(){return engine.getState();},get prompt(){return currentPrompt;},getState:engine.getState,
+  };
 }
