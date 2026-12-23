@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { paintSignPanel,signCanvas,dimensionalSignMaterial } from './signcraft.js';
 import { NEIGHBORHOOD_LAYOUT, NEIGHBORHOOD_RESERVATIONS } from './neighborhood-v3.js';
 
 // Fictional neighborhood stalls and menus. The local riverfront market and ceramics
@@ -239,40 +240,31 @@ function shopShell(site,entries,hasSeat=false) {
 
 function addSignAtlas(group,sites,materialCollector) {
   if(typeof document==='undefined'||!sites.length)return;
-  const cv=document.createElement('canvas');cv.width=1024;cv.height=384*sites.length;
-  const g=cv.getContext('2d');if(!g)return;
-  g.textAlign='center';g.textBaseline='middle';
+  const cv=signCanvas(1024,256*sites.length),height=signCanvas(1024,256*sites.length);
+  const g=cv.getContext('2d'),b=height.getContext('2d');if(!g)return;
   const pos=[], uv=[], ix=[];
-  function write(text,ybase,height,bg,fg,sz){
-    g.fillStyle=bg;g.fillRect(0,ybase,1024,height);
-    g.strokeStyle=fg;g.lineWidth=4;
-    g.strokeRect(18,ybase+12,988,height-24);
-    g.strokeStyle='rgba(255,255,255,.36)';g.lineWidth=1.5;
-    g.strokeRect(29,ybase+20,966,height-40);
-    g.font='800 '+sz+'px sans-serif';
-    g.fillStyle=fg;g.fillText(text,512,ybase+height/2+1,905);
-  }
-  function rectangle(site,u,y,v,w,h,bot,top){
+  const styleByKey={noodle:'lacquer',fruit:'painted',milk:'lightbox',padthai:'enamel',coffee:'wood',sweets:'painted',skewer:'modern',ice:'lightbox'};
+  function rectangle(site,u,y,v,w,h,srcX,srcY,srcW,srcH){
     const [x0,z0]=at(site,u-w/2,v),[x1,z1]=at(site,u+w/2,v);
     const q=pos.length/3;pos.push(x0,y-h/2,z0,x1,y-h/2,z1,x1,y+h/2,z1,x0,y+h/2,z0);
-    const lo=1-(bot+1)/cv.height,hi=1-(top+1)/cv.height;
-    // Viewed from the street, the local tangent points to the viewer's left.
-    uv.push(1,hi,0,hi,0,lo,1,lo);ix.push(q,q+2,q+1,q,q+3,q+2);
+    const l=(srcX+1)/cv.width,r=(srcX+srcW-1)/cv.width;
+    const bottom=1-(srcY+srcH-1)/cv.height,top=1-(srcY+1)/cv.height;
+    uv.push(r,bottom,l,bottom,l,top,r,top);ix.push(q,q+2,q+1,q,q+3,q+2);
   }
   sites.forEach((site,i)=>{
-    const top=i*384, hex=n=>'#'+n.toString(16).padStart(6,'0');
-    write(site.definition.name,top,160,hex(site.definition.colors[1]),'#fff0ca',93);
-    write(site.definition.note,top+160,112,hex(site.definition.colors[3]),'#f8dfab',58);
-    write('เปิด',top+272,112,'#477568','#fff1d5',72);
-    rectangle(site,0,3.43,FRONT-.134,6.93,.516,top,top+157);
-    rectangle(site,0,3.09,FRONT-.157,5.04,.238,top+160,top+269);
-    rectangle(site,-3.28,1.61,FRONT-.207,.63,.30,top+272,top+381);
+    const top=i*256,style=styleByKey[site.definition.key]||'enamel';
+    paintSignPanel(g,0,top,768,80,{title:site.definition.name,style,prominent:true},b);
+    paintSignPanel(g,0,top+82,1024,48,{title:site.definition.note,style:style==='lacquer'?'wood':'enamel'},b);
+    paintSignPanel(g,0,top+132,256,120,{title:'เปิด',style:'lightbox'},b);
+    rectangle(site,0,3.43,FRONT-.134,6.93,.516,0,top,768,80);
+    rectangle(site,0,3.09,FRONT-.157,5.04,.238,0,top+82,1024,48);
+    rectangle(site,-3.28,1.61,FRONT-.207,.63,.30,0,top+132,256,120);
   });
   const geom=new THREE.BufferGeometry();
   geom.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geom.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geom.setIndex(ix);
-  const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=4;
-  const mat=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});
+  geom.computeVertexNormals();
+  const mat=dimensionalSignMaterial(cv,height,{style:'enamel'});
   materialCollector.push(mat);
   const mesh=new THREE.Mesh(geom,mat);mesh.name='Painted Thai shopboards';group.add(mesh);
 }

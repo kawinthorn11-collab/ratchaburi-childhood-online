@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { paintSignPanel,signCanvas,dimensionalSignMaterial,makeCraftSignMaterial } from './signcraft.js';
 
 const SITE={x:-33.4,z:-138.5,halfX:6.7,halfZ:6.3};
 const ID='rommai-minimart';
@@ -62,29 +63,22 @@ function tex(cv){
 }
 const cssHex=n=>'#'+n.toString(16).padStart(6,'0');
 function createSigns(){
-  const cv=canvas(1024,512); if(!cv)return null;
-  const ctx=cv.getContext('2d');
+  const cv=signCanvas(2048,352),height=signCanvas(2048,352);
+  const ctx=cv.getContext('2d'),b=height.getContext('2d');
   const signs=[
-    ['ร้านสะดวกซื้อชุมชน','ร่มไม้', '#244e49'],
-    ['ร่มไม้  ←','ร้านสะดวกซื้อชุมชน','#244e49'],
-    ['คิดเงิน','CHECKOUT','#5f5349'],
-    ['เครื่องดื่มเย็น','COLD DRINKS','#335b66'],
-    ['ขนมและของกิน','SNACKS','#8a6452'],
-    ['ของใช้ประจำวัน','EVERYDAY','#63566b'],
-    ['ข้าวและเครื่องปรุง','PANTRY','#6a7351'],
-    ['ยินดีต้อนรับ','WELCOME','#496d64'],
+    ['ร้านสะดวกซื้อชุมชน','ร่มไม้','modern'],
+    ['ร่มไม้  ←','ร้านสะดวกซื้อชุมชน','enamel'],
+    ['คิดเงิน','CHECKOUT','modern'],
+    ['เครื่องดื่มเย็น','COLD DRINKS','lightbox'],
+    ['ขนมและของกิน','SNACKS','painted'],
+    ['ของใช้ประจำวัน','EVERYDAY','enamel'],
+    ['ข้าวและเครื่องปรุง','PANTRY','wood'],
+    ['ยินดีต้อนรับ','WELCOME','modern']
   ];
-  for(let i=0;i<signs.length;i++){
-    const [s,t,b]=signs[i],col=i%4,row=i>>2,x=col*256,y=row*256;
-    ctx.fillStyle=b;ctx.fillRect(x,y,256,256);
-    ctx.strokeStyle='#e0b96a';ctx.lineWidth=5;ctx.strokeRect(x+9,y+14,238,228);
-    ctx.fillStyle='#f5e4b9';ctx.fillRect(x+32,y+139,192,2);
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff2d5';ctx.font='bold 32px sans-serif';
-    ctx.fillText(s,x+128,y+90,223);
-    ctx.font='bold 30px sans-serif';ctx.fillText(t,x+128,y+177,222);
-  }
-  return tex(cv);
+  for(let i=0;i<signs.length;i++){const [title,subtitle,style]=signs[i];paintSignPanel(ctx,i%4*512,Math.floor(i/4)*176,512,176,{title,subtitle,style},b);}
+  return dimensionalSignMaterial(cv,height,{style:'modern'});
 }
+
 function createPackages(){
   const cv=canvas(1024,512);if(!cv)return null;
   const c=cv.getContext('2d');
@@ -95,9 +89,9 @@ function createPackages(){
     c.fillStyle=cssHex(s.color);c.fillRect(x+14,y+12,100,15);c.fillRect(x+14,y+95,100,19);
     c.fillStyle='#344b45';c.beginPath();c.arc(x+64,y+47,13,0,Math.PI*2);c.fill();
     c.strokeStyle='#fbf0cd';c.lineWidth=1.8;c.beginPath();c.moveTo(x+58,y+49);c.quadraticCurveTo(x+55,y+35,x+69,y+45);c.quadraticCurveTo(x+70,y+54,x+58,y+49);c.stroke();
-    c.font='bold 21px sans-serif';c.fillStyle='#293e3c';c.textAlign='center';c.textBaseline='middle';
+    c.font='700 21px SignBai, sans-serif';c.fillStyle='#293e3c';c.textAlign='center';c.textBaseline='middle';
     c.fillText(s.thai,x+64,y+81,104);
-    c.font='bold 12px sans-serif';c.fillText(s.en,x+64,y+106,100);
+    c.font='700 12px SignBai, sans-serif';c.fillText(s.en,x+64,y+106,100);
     c.fillStyle='#f7e8c1';c.fillRect(x+33,y+18,62,2);
   }
   return tex(cv);
@@ -115,25 +109,14 @@ function packageMaterial(texture){
   return mat;
 }
 function storefrontSign(group){
-  const cv=canvas(1024,128);
-  if(!cv)return;
-  const c=cv.getContext('2d');
-  c.fillStyle='#234d45';c.fillRect(0,0,1024,128);
-  c.strokeStyle='#e0b96a';c.lineWidth=5;c.strokeRect(12,10,1000,108);
-  c.fillStyle='#c6dcaa';c.beginPath();c.ellipse(73,62,31,15,-.45,0,Math.PI*2);c.fill();
-  c.fillStyle='#fff4d5';c.textBaseline='middle';c.font='bold 60px sans-serif';
-  c.fillText('ร่มไม้',119,66,200);
-  c.fillStyle='#d9c6a0';c.fillRect(347,30,3,68);
-  c.fillStyle='#fff4d5';c.font='bold 41px sans-serif';c.fillText('ร้านสะดวกซื้อชุมชน',389,65,590);
-  const sign=new THREE.Mesh(new THREE.PlaneGeometry(7.42,.93),new THREE.MeshBasicMaterial({map:tex(cv)}));
+  const sign=new THREE.Mesh(new THREE.BoxGeometry(7.42,.93,.07),makeCraftSignMaterial('ร่มไม้  •  ร้านสะดวกซื้อชุมชน','','#234d45','#fff4d5','modern',[1024,128]));
   sign.position.set(0,3.77,6.44);group.add(sign);
 }
-function signPlane(group,map,index,x,y,z,w,h,rotation=0){
+function signPlane(group,material,index,x,y,z,w,h,rotation=0){
   const g=new THREE.PlaneGeometry(w,h);
-  const u=g.getAttribute('uv'), col=index%4,row=index>>2;
-  for(let i=0;i<u.count;i++)u.setXY(i,(col+.024+u.getX(i)*.952)/4,(1-row+.024+u.getY(i)*.952)/2);
-  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map,color:map?0xffffff:0xdfbd7d,side:THREE.DoubleSide}));
-  m.position.set(x,y,z);m.rotation.y=rotation;group.add(m);return m;
+  const u=g.getAttribute('uv'),col=index%4,row=index>>2;
+  for(let i=0;i<u.count;i++)u.setXY(i,(col+.012+u.getX(i)*.976)/4,(1-row+.014+u.getY(i)*.972)/2);
+  const m=new THREE.Mesh(g,material);m.position.set(x,y,z);m.rotation.y=rotation;group.add(m);return m;
 }
 function geometryBatch(group,name,geometry,rows,material=LOW_COLORED){
   if(!rows.length)return null;

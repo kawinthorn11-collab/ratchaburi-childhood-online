@@ -3,6 +3,7 @@ import { buildCityUpgrade } from './city-upgrade.js';
 import { buildNeighborhoodV3, NEIGHBORHOOD_RESERVATIONS, NEIGHBORHOOD_PORTALS } from './neighborhood-v3.js';
 import { buildRiverV3 } from './river-v3.js';
 import { buildLightingV3 } from './lighting-v3.js';
+import { makeCraftSignMaterial } from './signcraft.js';
 
 function makeCanvasTexture(size, painter, repeatX = 1, repeatY = 1, widthOverride = null) {
   const canvas = document.createElement('canvas');
@@ -29,31 +30,6 @@ function makeBumpTexture(size, painter, repeatX = 1, repeatY = 1) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  return tex;
-}
-
-function makeSignTexture(title, subtitle = '', bg = '#1e5b8c', fg = '#ffffff') {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = fg;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 492, 140);
-  ctx.fillStyle = fg;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 44px Sarabun, Tahoma, sans-serif';
-  ctx.fillText(title, 256, subtitle ? 64 : 82, 460);
-  if (subtitle) {
-    ctx.font = 'bold 26px Sarabun, Tahoma, sans-serif';
-    ctx.fillStyle = '#ffeaa7';
-    ctx.fillText(subtitle, 256, 118, 460);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -1410,7 +1386,7 @@ function buildRoadSign(parent, x, z, title, subtitle) {
 
   const board = new THREE.Mesh(
     new THREE.BoxGeometry(4.2, 1.35, 0.12),
-    new THREE.MeshBasicMaterial({ map: makeSignTexture(title, subtitle) })
+    makeCraftSignMaterial(title, subtitle)
   );
   board.position.y = 3.55;
   g.add(board);
@@ -1456,9 +1432,7 @@ function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights, colli
   }
   const archSign = new THREE.Mesh(
     new THREE.BoxGeometry(0.45, 1.55, 13.0),
-    new THREE.MeshBasicMaterial({
-      map: makeSignTexture('ตลาดสนามหญ้า · ราชบุรี', 'แหล่งของอร่อยยามเย็น · ผัดไทย ข้าวหมูแดง ก๋วยเตี๋ยวเป็ด น้ำเต้าหู้', '#8c261d', '#fff6dc'),
-    })
+    makeCraftSignMaterial('ตลาดสนามหญ้า · ราชบุรี', 'แหล่งของอร่อยยามเย็น · ผัดไทย ข้าวหมูแดง ก๋วยเตี๋ยวเป็ด น้ำเต้าหู้', '#8c261d', '#fff6dc')
   );
   archSign.position.set(7.6, 4.45, 0);
   archSign.castShadow = true;
@@ -1504,7 +1478,7 @@ function buildSnamYaMarket(parent, x, z, awningTex, animated, nightLights, colli
 
     const banner = new THREE.Mesh(
       new THREE.BoxGeometry(0.08, 0.52, 4.4),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(info.name, 'อร่อยเก่าแก่ ตลาดสนามหญ้า', info.bg, '#fff8e3') })
+      makeCraftSignMaterial(info.name, 'อร่อยเก่าแก่ ตลาดสนามหญ้า', info.bg, '#fff8e3')
     );
     banner.position.set(2.65, 2.55, 0);
     sg.add(banner);
@@ -1753,9 +1727,7 @@ function buildRobinsonRatchaburi(scene, x, z, wallTex, glassTex, colliders, anim
   // ROBINSON ราชบุรี Sign
   const sign = new THREE.Mesh(
     new THREE.BoxGeometry(22.5, 4.2, 0.45),
-    new THREE.MeshBasicMaterial({
-      map: makeSignTexture('ROBINSON ราชบุรี', 'โรบินสัน ไลฟ์สไตล์ · 265 ถ.ศรีสุริยวงศ์', '#1a7844', '#ffffff'),
-    })
+    makeCraftSignMaterial('ROBINSON ราชบุรี', 'โรบินสัน ไลฟ์สไตล์ · 265 ถ.ศรีสุริยวงศ์', '#1a7844', '#ffffff')
   );
   sign.position.set(0, 13.7, 2.9);
   g.add(sign);
@@ -2250,9 +2222,7 @@ function buildRiversideHeritageMarket(scene, roofTex, awningTex, animated, colli
   signG.add(sPole);
   const sBoard = new THREE.Mesh(
     new THREE.BoxGeometry(4.0, 1.25, 0.12),
-    new THREE.MeshBasicMaterial({
-      map: makeSignTexture('ตลาดเก่าโคยกี๊ ริมน้ำ →', 'ของกินโบราณ & ของดีเมืองโอ่ง', '#8f2424', '#fff5dc'),
-    })
+    makeCraftSignMaterial('ตลาดเก่าโคยกี๊ ริมน้ำ →', 'ของกินโบราณ & ของดีเมืองโอ่ง', '#8f2424', '#fff5dc')
   );
   sBoard.position.y = 3.25;
   signG.add(sBoard);
@@ -2296,9 +2266,7 @@ function buildRiversideHeritageMarket(scene, roofTex, awningTex, animated, colli
   arch.add(ridge);
 
   // Clean unobstructed archway signboard below the crossbeam
-  const archSignMat = new THREE.MeshBasicMaterial({
-    map: makeSignTexture('ตลาดเก่าโคยกี๊ · ริมน้ำแม่กลอง', 'ของขายโบราณคู่เมืองราชบุรี', '#7d1c1c', '#ffe8a3'),
-  });
+  const archSignMat = makeCraftSignMaterial('ตลาดเก่าโคยกี๊ · ริมน้ำแม่กลอง', 'ของขายโบราณคู่เมืองราชบุรี', '#7d1c1c', '#ffe8a3');
   const archSign = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.35, 6.4), archSignMat);
   archSign.position.set(0, 4.95, 0);
   arch.add(archSign);
@@ -2501,7 +2469,7 @@ function buildRiversideHeritageMarket(scene, roofTex, awningTex, animated, colli
     // Front wooden signboard (unobstructed & crisp)
     const signBoard = new THREE.Mesh(
       new THREE.BoxGeometry(4.6, 0.92, 0.1),
-      new THREE.MeshBasicMaterial({ map: makeSignTexture(s.title, s.subtitle, s.signBg, '#fff6df') })
+      makeCraftSignMaterial(s.title, s.subtitle, s.signBg, '#fff6df')
     );
     signBoard.position.set(0, 2.74, 1.56);
     sg.add(signBoard);
@@ -3169,7 +3137,7 @@ function buildFrontHouseElderlyShops(scene, awningRedTex, animated, colliders, m
       // Cute wooden sign on front of noodle cart
       const sign = new THREE.Mesh(
         new THREE.BoxGeometry(1.6, 0.44, 0.06),
-        new THREE.MeshBasicMaterial({ map: makeSignTexture(sp.title, '', sp.signBg, '#ffeaa7') })
+        makeCraftSignMaterial(sp.title, '', sp.signBg, '#ffeaa7')
       );
       sign.position.set(0.35, 0.62, 0.64);
       g.add(sign);
@@ -3452,7 +3420,7 @@ function buildThaiStreetscapeDetails(scene) {
       g.add(bracket);
       const board = new THREE.Mesh(
         new THREE.BoxGeometry(1.35, 0.72, 0.14),
-        new THREE.MeshBasicMaterial({ map: makeSignTexture(info.title, info.sub, info.bg, '#fff8e0') })
+        makeCraftSignMaterial(info.title, info.sub, info.bg, '#fff8e0')
       );
       board.position.set(sx, 5.15, z);
       board.castShadow = true;

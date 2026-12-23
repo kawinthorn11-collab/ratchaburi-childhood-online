@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { paintSignPanel,signCanvas,dimensionalSignMaterial } from './signcraft.js';
 
 // The landmarks/main corridor are retained; side-street shapes and names are illustrative,
 // not surveyed or georeferenced. TAT places Koy Ki on Waradet Road by the Mae Klong:
@@ -151,20 +152,10 @@ function batch(group,name,rows,geometry,material,shadow) {
   group.add(m);return m;
 }
 function signs(group,entries) {
-  const atlas=canvas(512);
-  if(!atlas||!entries.length)return;
-  const ctx=atlas.getContext('2d');
-  if (!ctx) return;
-  ctx.textAlign='center';ctx.textBaseline='middle';
-  entries.forEach((a,i)=>{
-    const y=128*i;
-    ctx.fillStyle=i<2?'#395a56':'#654c37'; ctx.fillRect(0,y,512,128);
-    ctx.strokeStyle='#f0deb5';ctx.lineWidth=7;
-    ctx.strokeRect(14,y+11,484,106);
-    ctx.font='700 49px sans-serif';ctx.fillStyle='#fff1d6';
-    ctx.fillText(a.text,256,y+62,446);
-  });
-  const tex=new THREE.CanvasTexture(atlas);tex.colorSpace=THREE.SRGBColorSpace;
+  const atlas=signCanvas(512,512), height=signCanvas(512,512);
+  if(!entries.length)return;
+  const ctx=atlas.getContext('2d'),hctx=height.getContext('2d'); if(!ctx)return;
+  entries.forEach((a,i)=>paintSignPanel(ctx,0,128*i,512,128,{title:a.text,style:i<2?'enamel':'wood'},hctx));
   const pos=[],uv=[],indices=[];
   entries.forEach((a,i)=>{
     const w=a.w*.5,h=a.h*.5;
@@ -181,7 +172,8 @@ function signs(group,entries) {
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);
-  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide}));
+  g.computeVertexNormals();
+  const m=new THREE.Mesh(g,dimensionalSignMaterial(atlas,height,{style:'enamel'}));
   m.name='Small Thai neighborhood signs';group.add(m);
 }
 function kit(d,p,i,colliders,architecture,poles,leaves,details,markings) {

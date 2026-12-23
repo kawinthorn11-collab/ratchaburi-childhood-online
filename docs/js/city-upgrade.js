@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { paintSignPanel,signCanvas,dimensionalSignMaterial } from './signcraft.js';
 
 // The route, collision boundaries and named landmarks belong to world.js. These
 // blocks are an illustrative Thai townscape. TAT documents Koy Ki on Waradet
@@ -433,17 +434,11 @@ function farBank(bucket) {
 // without adding a separate material or draw call for every storefront.
 function signMaterial() {
   const labels = ['ร้านขายยา','กาแฟโบราณ','ตัดผมชาย','ร้านโชห่วย','ซ่อมจักรยาน','เครื่องเขียน','ข้าวแกง','ร้านผ้า'];
-  const colors = ['#245b47','#603c2b','#305d79','#913f30','#446c68','#805037','#85442e','#6c496d'];
-  const canvas=document.createElement('canvas'); canvas.width=512; canvas.height=512;
-  const c=canvas.getContext('2d');
-  c.textAlign='center'; c.textBaseline='middle'; c.font='bold 39px sans-serif';
-  labels.forEach((label,i)=>{
-    c.fillStyle=colors[i]; c.fillRect(0,i*64,512,64);
-    c.strokeStyle='#f8d8a5'; c.lineWidth=3; c.strokeRect(4,i*64+4,504,56);
-    c.fillStyle='#fff5d8'; c.fillText(label,256,i*64+32,486);
-  });
-  const map=new THREE.CanvasTexture(canvas); map.colorSpace=THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide});
+  const styles=['modern','wood','lightbox','enamel','modern','painted','lacquer','painted'];
+  const canvas=signCanvas(768,640),height=signCanvas(768,640);
+  const c=canvas.getContext('2d'),b=height.getContext('2d');
+  labels.forEach((title,i)=>paintSignPanel(c,0,i*80,768,80,{title,style:styles[i]},b));
+  return dimensionalSignMaterial(canvas,height,{style:'enamel'});
 }
 function buildSigns(group,signs,material) {
   if(!signs.length) return null;
@@ -457,7 +452,7 @@ function buildSigns(group,signs,material) {
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  geo.computeBoundingSphere();
+  geo.computeVertexNormals();geo.computeBoundingSphere();
   const mesh=new THREE.Mesh(geo,material);mesh.name='Thai shop signs';group.add(mesh);return mesh;
 }
 

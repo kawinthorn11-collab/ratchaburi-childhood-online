@@ -821,3 +821,9 @@ body.is-portrait .portrait-lock {
 .shop-guide-btn[aria-pressed="true"]{background:#dce8bd;border-color:#506a48;color:#314333}
 .shop-guide-btn:focus-visible{outline:2px solid #345d41;outline-offset:2px}
 @media(max-height:480px) and (orientation:landscape){.shop-guide-btn{font-size:10px;padding:1px 4px}}
+
+/* Local, OFL-licensed Thai sign letterforms. Loaded before canvas sign painting. */
+@font-face{font-family:SignPridi;src:url("fonts/Pridi-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+@font-face{font-family:SignSriracha;src:url("fonts/Sriracha-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:SignBai;src:url("fonts/BaiJamjuree-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:SignCharm;src:url("fonts/Charm-Bold.ttf") format("truetype");font-weight:700;font-display:swap}

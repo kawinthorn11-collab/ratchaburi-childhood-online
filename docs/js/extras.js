@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { makeCraftSignMaterial } from './signcraft.js';
 
 export const PIER = { x: 62, z0: 20.5, z1: 26, half: 1.6 };
 export const inPier = (x, z) => Math.abs(x - PIER.x) <= PIER.half && z > PIER.z0 - 0.3 && z <= PIER.z1;
@@ -77,14 +78,7 @@ export function buildExtras(scene, world) {
   const swingers = [], swimming = [], rings = [], tubFish = [];
 
   const sign = (p, text, color) => {
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
-    const c = cv.getContext('2d');
-    c.fillStyle = color; c.fillRect(0, 0, 512, 96);
-    c.strokeStyle = '#f5dfb3'; c.lineWidth = 5; c.strokeRect(5, 5, 502, 86);
-    c.fillStyle = '#fff6df'; c.font = 'bold 42px Sarabun, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(text, 256, 50);
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.68), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
+    const m=new THREE.Mesh(new THREE.BoxGeometry(3.6,.68,.08),makeCraftSignMaterial(text,'',color,undefined,undefined,[768,144]));
     m.position.set(0, 2.85, 0.95); p.add(m);
   };
 

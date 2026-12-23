@@ -13,6 +13,7 @@ import { buildConvenienceV4 } from './convenience-v4.js';
 import { buildNeighborhoodShopsV4 } from './neighborhood-shops-v4.js';
 import { buildCommunityV4 } from './community-v4.js';
 import { createShopV4 } from './shop-v4.js';
+import { preloadSignFonts } from './signcraft.js';
 
 // --- DOM References ---
 const canvas = document.getElementById('game-canvas');
@@ -141,6 +142,7 @@ function resizeRenderer() {
 resizeRenderer();
 window.addEventListener('resize', resizeRenderer);
 
+await preloadSignFonts();
 const world = buildRatchaburiWorld(scene, sunLight);
 const extras = buildExtras(scene, world);
 const elders = buildEldersV3(scene, world);

@@ -311,6 +311,7 @@ fn guess_mime(path: &Path) -> &'static str {
         "ico" => "image/x-icon",
         "glb" => "model/gltf-binary",
         "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
         _ => "application/octet-stream",
     }
 }
