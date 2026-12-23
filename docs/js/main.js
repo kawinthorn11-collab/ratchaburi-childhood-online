@@ -444,9 +444,9 @@ function upsertRemotePlayer(p) {
 
 function updateOnlineCount() {
   const total = 1 + remotePlayers.size;
-  onlineBadge.textContent = net.isOnline ? `ออนไลน์: ${total} คน (เซิร์ฟเวอร์รวม)` :
-    net.mode==='local' ? `ในเครื่อง: ${total} คน (เฉพาะเบราว์เซอร์นี้)` :
-    net.mode==='connecting' ? 'กำลังเชื่อมต่อเซิร์ฟเวอร์…' : 'ออฟไลน์ · ยังไม่พบผู้เล่นข้ามเครื่อง';
+  onlineBadge.textContent = net.isOnline ? `ออนไลน์ · ${total} คน` :
+    net.mode==='local' ? `ในเครื่อง · ${total} คน` :
+    net.mode==='connecting' ? 'กำลังเชื่อมต่อ…' : 'ออฟไลน์ · เล่นคนเดียว';
 }
 
 // --- Toast Helper ---
@@ -715,6 +715,27 @@ if (urlParams.get('autojoin') === '1') {
   window.setTimeout(() => enterWorld(), 120);
 }
 
+// --- Compact HUD disclosures ---
+const hudDisclosures = [...document.querySelectorAll('.cozy-disclosure')];
+function closeHudDisclosures(except) {
+  for (const d of hudDisclosures) if (d !== except) d.open = false;
+}
+for (const d of hudDisclosures) d.addEventListener('toggle', () => {
+  if (d.open) closeHudDisclosures(d);
+  if (d.id === 'game-menu' && !d.open) volumePopover.classList.add('hidden');
+});
+window.addEventListener('pointerdown', (event) => {
+  if (!event.target.closest('.cozy-disclosure')) closeHudDisclosures();
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeHudDisclosures();
+});
+for (const btn of [btnQuests, btnNotebook, btnConn, questTracker]) {
+  btn.addEventListener('click', () => closeHudDisclosures());
+}
+chatForm.addEventListener('submit', () => { if (chatInput.value.trim()) closeHudDisclosures(); });
+document.querySelectorAll('.cozy-social .emote-btn').forEach(b => b.addEventListener('click', () => closeHudDisclosures()));
+
 // --- HUD Buttons ---
 btnMusic.addEventListener('click', () => volumePopover.classList.toggle('hidden'));
 btnToggleMusic.addEventListener('click', () => {
@@ -789,6 +810,7 @@ chatForm.addEventListener('submit', (e) => {
 // --- Keyboard Controls ---
 window.addEventListener('keydown', (e) => {
   if (otherModal()) return;
+  if (document.activeElement?.matches('select, input, textarea') || (document.activeElement?.matches('button, summary') && (e.code === 'Space' || e.code === 'Enter'))) return;
   if (document.activeElement === chatInput || document.activeElement === nicknameInput || document.activeElement === wsUrlInput) {
     return;
   }

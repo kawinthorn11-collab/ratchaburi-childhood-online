@@ -1,0 +1,90 @@
+/* A small, warm postcard HUD; secondary controls open only on demand. */
+:root {--cozy-paper:#fff9eb;--cozy-ink:#38503c;--cozy-border:#dccbac;--cozy-sage:#e2ebd3;--cozy-shadow:0 2px 8px #323c2633}
+#hud-top,#hud-bottom {font-family:SignBai,Thonburi,Tahoma,system-ui,sans-serif}
+#hud-top {top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));gap:8px}
+.hud-left-stack {width:306px;max-width:48vw;gap:5px}
+.cozy-disclosure {position:relative;pointer-events:auto;color:var(--cozy-ink)}
+.cozy-disclosure>summary {list-style:none;cursor:pointer;display:flex;align-items:center;gap:7px;color:var(--cozy-ink);background:var(--cozy-paper);border:1px solid var(--cozy-border);border-radius:15px;box-shadow:var(--cozy-shadow);padding:7px 11px;min-height:38px;font-size:12px;font-weight:700}
+.cozy-disclosure>summary::-webkit-details-marker{display:none}
+.cozy-disclosure>summary>svg,.town-pin {width:24px;height:24px;flex:0 0 24px}
+.town-pin svg {width:100%;height:100%}
+.cozy-chevron {margin-left:auto;color:#829075;font-size:15px;line-height:1}
+.cozy-disclosure[open]>summary .cozy-chevron {transform:rotate(180deg)}
+.location-plaque {padding:0;width:100%;background:transparent;border:none;box-shadow:none}
+.town-copy {display:grid;min-width:0;flex:1;gap:2px}
+.town-copy .plaque-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#3d533c;line-height:1.15}
+#online-badge {font-size:10px;color:#65805a;line-height:1.1}
+.cozy-town-panel,.cozy-menu-panel,.cozy-social-panel {position:absolute;background:var(--cozy-paper);border:1px solid var(--cozy-border);border-radius:15px;padding:9px;box-shadow:0 5px 18px #28392e45;z-index:30}
+.cozy-disclosure[open] {z-index:31}
+.cozy-town-panel {top:calc(100% + 5px);left:0;width:100%}
+.cozy-town-panel .plaque-meta,.cozy-town-panel .plaque-submeta {font-size:11px;flex-wrap:wrap;color:#5d6d53;margin:3px 0}
+.cozy-town-panel .quest-tracker {border:1px solid #c3d3a6;box-shadow:none;background:#e9efd9;border-radius:10px;margin-top:7px;padding:7px}
+.quest-tag {border:0;border-radius:6px;background:#718d64}
+.cozy-menu-panel {right:0;top:calc(100% + 5px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:218px;gap:5px}
+.cozy-menu-panel .classic-icon-btn {height:40px;width:100%;padding:0 5px;border:1px solid #c7d6b5;box-shadow:none;border-radius:10px;background:var(--cozy-sage);color:var(--cozy-ink);font-size:12px}
+.quest-count-pill,.quest-pill {background:#8aa279;color:white;border:none;border-radius:6px;padding:1px 6px}
+.conn-dot {border:1px solid #8a9875;border-radius:50%;width:10px;height:10px}
+.cozy-menu-panel .volume-popover {position:relative;top:auto;right:auto;grid-column:1/-1;min-width:0;box-shadow:none;border:1px solid var(--cozy-border);outline:none;border-radius:10px;padding:8px}
+#hud-bottom {left:50%;bottom:max(9px,env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 20px);gap:0;pointer-events:none}
+.cozy-social-panel {bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);width:min(385px,72vw);display:flex;flex-direction:column;gap:5px}
+.cozy-social-panel .emote-dock {display:flex;flex-wrap:wrap;justify-content:center;background:transparent;border:0;box-shadow:none;outline:none;padding:0}
+.cozy-social-panel .emote-btn {background:#e5edd7;border:1px solid #c4d4b5;border-radius:8px;padding:6px 8px;color:#3d543c}
+.cozy-social-panel .chat-form {background:transparent;border:0;box-shadow:none;outline:none;padding:0}
+.cozy-social-panel #chat-input {flex:1;width:0;min-width:0;border:1px solid #dac8a9;border-radius:9px;background:#fffdf6;padding:9px;font-size:16px}
+.cozy-social-panel .classic-btn {border:0;border-radius:9px;background:#769568;color:white;box-shadow:none;text-shadow:none;min-height:37px}
+.cozy-social-panel .key-hints {flex-wrap:wrap;font-size:10px;background:transparent;box-shadow:none;border:0;padding:1px;color:#667560;gap:5px}
+.cozy-social-panel .key-hints b {border:0;background:#e2ead5;border-radius:4px}
+#hud-top button:focus-visible,#hud-bottom button:focus-visible,summary:focus-visible {outline:2px solid #2b7650;outline-offset:2px}
+.toast-banner {top:10px;max-width:min(43vw,380px);border:1px solid #d8be96;outline:none;box-shadow:var(--cozy-shadow);border-radius:12px;background:#fff9e9ec;font-size:12px;padding:7px 12px;pointer-events:none}
+.tandem-prompt,.job-action-button,.life-bath-status {border:1px solid #c7d0ac;outline:none;border-radius:14px;box-shadow:var(--cozy-shadow);font-size:12px}
+.tandem-prompt {bottom:57px}
+.interact-prompt {bottom:95px}
+.npc-talk-button {bottom:134px}
+.life-consume-button {bottom:172px}
+.job-action-button {bottom:90px}
+.joystick-base {width:84px;height:84px;border:1.5px solid #f8f0d3;border-radius:50%;background:#41554666;box-shadow:0 1px 5px #29382b42,inset 0 0 0 3px #fffae099}
+.joystick-knob {width:37px;height:37px;border:2px solid #f5f0d8;background:#e1ebcc;box-shadow:0 2px 6px #25382b66}
+.touch-btn {border:1px solid #c8d7b5;border-radius:14px;box-shadow:var(--cozy-shadow);background:#f7f6e4ec;color:#3b573a;min-width:60px;height:42px;font-size:11px; padding:0 6px}
+.touch-btn.primary {background:#b3d09a;color:#284630;text-shadow:none}
+.touch-btn.highlight {background:#719a64}
+.postcard-window {border:1px solid #d9c39f;border-radius:23px;outline:none;box-shadow:0 14px 50px #28382e57;background:#fff9e9;padding:16px 21px;color:#3b523d}
+.postcard-header {border-bottom:1px dashed #d8cfb5}
+.postcard-flower {color:#e6ad83;font-size:27px;line-height:1;margin-bottom:3px}
+.postcard-header h1 {font-family:SignCharm,SignPridi,Thonburi,serif;font-size:35px;color:#406345;line-height:1.15;margin:4px 0}
+.postcard-header .stamp-tag {background:#e9eed7;color:#536b47;border:none;border-radius:20px;font-size:10px}
+.postcard-header .subtitle {color:#7b785e;font-size:12px}
+.postcard-window .classic-input {border:1px solid #d4c5a6;border-radius:9px;font-size:16px;color:#40513e}
+.postcard-window .shirt-swatch {border:1px solid #b6b394;border-radius:50%;box-shadow:0 2px 3px #4a4b3030}
+.postcard-window .shirt-swatch.selected {outline:2px solid #76945f}
+.postcard-window #btn-enter {background:#759a66;border:0;box-shadow:0 3px 0 #537c49;border-radius:12px;text-shadow:none;color:#fff;font-family:SignBai,Thonburi,sans-serif}
+@media(max-width:940px),(pointer:coarse) {
+ .hud-left-stack{width:285px;max-width:46vw}
+ .cozy-disclosure>summary{min-height:43px;padding:5px 9px}
+ .cozy-social-panel .key-hints{display:none}
+ .cozy-social-panel .emote-btn{min-height:40px}
+ .cozy-social-panel{max-height:calc(100dvh - 63px);overflow:auto}
+ .joystick-zone{width:100px;height:100px}
+ .touch-buttons{gap:5px}
+ .tandem-prompt{max-width:47vw;white-space:normal;text-align:center;bottom:54px}
+ .interact-prompt{bottom:97px}
+ .npc-talk-button{bottom:140px}
+ .life-consume-button{bottom:183px}
+ .job-action-button{bottom:107px;max-width:29vw}
+}
+@media(max-height:430px) and (orientation:landscape) {
+ .toast-banner {top:auto;bottom:54px;max-width:43vw;padding:5px 9px;font-size:11px;z-index:23}
+ .toast-banner:not(.hidden) {bottom:235px}
+ .postcard-window{padding:10px 17px;max-height:95dvh}
+ .postcard-flower{display:none}
+ .postcard-header h1{font-size:27px}
+ .postcard-header{padding-bottom:5px;margin-bottom:4px}
+ .postcard-header .subtitle{font-size:11px}
+ .cozy-menu-panel {max-height:calc(100dvh - 60px);overflow:auto;overscroll-behavior:contain}
+}
+@media(prefers-reduced-motion:reduce){.cozy-disclosure *{transition:none!important}}
+.cozy-menu-panel .classic-icon-btn {white-space:nowrap}
+.cozy-menu-panel .px-icon {width:16px;height:16px;flex:0 0 16px}
+@media(max-width:690px) and (orientation:landscape) {
+ .hud-left-stack {width:265px;max-width:50vw}
+ .cozy-town-panel {max-height:calc(100dvh - 60px);overflow:auto}
+}

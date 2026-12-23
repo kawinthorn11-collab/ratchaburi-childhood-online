@@ -118,40 +118,41 @@ export function createLifeModel({ storage = defaultStorage(), initial = {} } = {
 
 const HUD_CSS = `
 [data-life-hud][hidden] {display:none!important}
-[data-life-hud] {box-sizing:border-box;width:min(262px,100%);margin-top:1px;padding:7px 8px 7px;
-  color:#22332c;background:#fff4dceF;border:2px solid #6d503a;border-radius:8px;
-  box-shadow:2px 3px 0 #35281959;pointer-events:auto;font-family:inherit;font-weight:700;line-height:1.25}
-[data-life-hud] .life-top {display:flex;align-items:center;gap:5px;justify-content:space-between;margin-bottom:4px}
+[data-life-hud] {box-sizing:border-box;width:100%;padding:5px 8px 7px;color:#354d3b;
+  background:#fff9ebf5;border:1px solid #dbcbb0;border-radius:15px;box-shadow:0 2px 7px #3e3b282d;
+  pointer-events:auto;font-family:inherit;font-weight:700;line-height:1.2}
+[data-life-hud] .life-top {display:flex;align-items:center;gap:5px;justify-content:space-between;margin-bottom:5px}
 [data-life-hud] .life-wallet {font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;
-  font-variant-numeric:tabular-nums;color:#174b35;white-space:nowrap}
-[data-life-hud] .life-quick {display:flex;gap:4px;align-items:center}
-[data-life-hud] :is(button,select) {font:inherit;font-size:11px;height:25px;box-sizing:border-box;background:#f9e9c6;
-  color:#3d3126;border:1px solid #a07b59;border-radius:4px;padding:0 5px;cursor:pointer}
-[data-life-hud] button {padding:0 7px}
+  font-variant-numeric:tabular-nums;color:#3d654c;white-space:nowrap}
+[data-life-hud] .life-quick {display:flex;gap:3px;align-items:center}
+[data-life-hud] :is(button,select) {font:inherit;font-size:11px;height:28px;background:#e8edd9;color:#385540;
+  border:1px solid #c9d6b7;border-radius:9px;padding:0 5px;cursor:pointer}
 [data-life-hud] :is(button,select):focus-visible {outline:2px solid #1b6864;outline-offset:2px}
-[data-life-hud] .life-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 9px}
-[data-life-hud] .life-gauge {display:grid;grid-template-rows:auto 5px;gap:2px;min-width:0}
-[data-life-hud] .life-caption {display:flex;justify-content:space-between;align-items:center;gap:2px;font-size:10.5px;white-space:nowrap}
-[data-life-hud] .life-value {color:#495951;font-variant-numeric:tabular-nums}
-[data-life-hud] .life-track {height:5px;background:#dce2cb;border-radius:3px;overflow:hidden}
-[data-life-hud] .life-fill {height:100%;width:0;background:#3c8a63;border-radius:3px;transition:width .14s linear}
-[data-life-hud] .life-gauge[data-need=thirst] .life-fill {background:#497f99}
-[data-life-hud] .life-gauge[data-need=bladder] .life-fill {background:#b19a66}
-[data-life-hud] .life-gauge[data-need=bowel] .life-fill {background:#a47765}
+[data-life-hud] .life-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+[data-life-hud] .life-gauge {display:grid;grid-template-rows:auto 5px;gap:3px;min-width:0}
+[data-life-hud] .life-caption {display:flex;justify-content:space-between;align-items:center;gap:2px;font-size:10px;white-space:nowrap}
+[data-life-hud] .life-icon {font-size:10px}
+[data-life-hud] .life-value {color:#52624e;font-variant-numeric:tabular-nums}
+[data-life-hud] .life-track {height:5px;background:#e4e4d2;border-radius:6px;overflow:hidden}
+[data-life-hud] .life-fill {height:100%;width:0;background:#6e9a62;border-radius:6px;transition:width .14s linear}
+[data-life-hud] .life-gauge[data-need=thirst] .life-fill {background:#66a1b7}
+[data-life-hud] .life-gauge[data-need=bladder] .life-fill {background:#d4a75c}
+[data-life-hud] .life-gauge[data-need=bowel] .life-fill {background:#c58970}
 [data-life-hud] .life-gauge[data-warning="1"] .life-fill {background:#c27d27}
 [data-life-hud] .life-gauge[data-warning="2"] .life-fill {background:#a94737}
 [data-life-hud] .life-gauge:not([data-warning="0"]) .life-value {color:#883b27}
-[data-life-hud].life-floating {position:fixed;top:86px;left:max(10px,env(safe-area-inset-left));z-index:21}
-@media (max-height:440px) and (orientation:landscape) {
-  [data-life-hud] {width:min(237px,100%);padding:5px 6px}
-  [data-life-hud] :is(button,select) {height:27px}
+[data-life-hud].life-floating {position:fixed;top:86px;left:max(10px,env(safe-area-inset-left));width:280px;z-index:21}
+@media (max-height:480px) and (orientation:landscape) {
+  [data-life-hud] {padding:4px 7px 6px}
+  [data-life-hud] :is(button,select) {height:32px;font-size:10px}
+  [data-life-hud] .life-caption {font-size:9px}
 }
 `;
 const HUD_TEXT = {
-  hunger: { title: 'ความอิ่ม', caution: 'เริ่มหิวแล้ว หาอะไรรองท้องได้ที่ร้านหรือแผงขายอาหาร', urgent: 'หิวมาก ลองหาอะไรกินก่อนเดินทางต่อ' },
-  thirst: { title: 'ความชุ่มน้ำ', caution: 'เริ่มคอแห้ง อย่าลืมหาน้ำดื่ม', urgent: 'กระหายน้ำมาก ลองแวะหาน้ำดื่มก่อน' },
-  bladder: { title: 'ปวดฉี่', caution: 'เริ่มปวดฉี่ ลองมองหาป้ายห้องน้ำ', urgent: 'ปวดฉี่มากแล้ว แวะเข้าห้องน้ำได้เลย' },
-  bowel: { title: 'ปวดอึ', caution: 'เริ่มปวดอึ ลองมองหาป้ายห้องน้ำ', urgent: 'ปวดอึมากแล้ว แวะเข้าห้องน้ำได้เลย' },
+  hunger: { title: 'ความอิ่ม', short: 'อิ่ม', icon: '🍚', caution: 'เริ่มหิวแล้ว หาอะไรรองท้องได้ที่ร้านหรือแผงขายอาหาร', urgent: 'หิวมาก ลองหาอะไรกินก่อนเดินทางต่อ' },
+  thirst: { title: 'ความชุ่มน้ำ', short: 'น้ำ', icon: '💧', caution: 'เริ่มคอแห้ง อย่าลืมหาน้ำดื่ม', urgent: 'กระหายน้ำมาก ลองแวะหาน้ำดื่มก่อน' },
+  bladder: { title: 'ปวดฉี่', short: 'ฉี่', icon: '◔', caution: 'เริ่มปวดฉี่ ลองมองหาป้ายห้องน้ำ', urgent: 'ปวดฉี่มากแล้ว แวะเข้าห้องน้ำได้เลย' },
+  bowel: { title: 'ปวดอึ', short: 'อึ', icon: '◕', caution: 'เริ่มปวดอึ ลองมองหาป้ายห้องน้ำ', urgent: 'ปวดอึมากแล้ว แวะเข้าห้องน้ำได้เลย' },
 };
 const baht = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const urgentLevel = (key, n) => key === 'bladder' || key === 'bowel'
@@ -196,7 +197,7 @@ export function createLifeHud({ life, onNotice, onGender, onShowJobs, onInventor
     row.className = 'life-gauge';
     row.dataset.need = key; row.dataset.warning = '0';
     row.innerHTML = `
-      <div class="life-caption"><span>${HUD_TEXT[key].title}</span><span class="life-value" aria-hidden="true"></span></div>
+      <div class="life-caption"><span aria-hidden="true"><span class="life-icon">${HUD_TEXT[key].icon}</span> ${HUD_TEXT[key].short}</span><span class="life-value" aria-hidden="true"></span></div>
       <div class="life-track" role="meter" aria-label="${HUD_TEXT[key].title}" aria-valuemin="0" aria-valuemax="100"><div class="life-fill"></div></div>
     `;
     grid.append(row);

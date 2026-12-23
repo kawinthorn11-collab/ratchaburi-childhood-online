@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>วันวานริมแม่กลอง · ราชบุรี 1:1 ถึงโรบินสัน</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="cozy-hud.css" />
 </head>
 <body>
   <div id="game-root">
@@ -29,11 +30,11 @@
     <!-- Classic HUD (visible once joined) -->
     <header id="hud-top" class="hud-hidden">
       <div class="hud-left-stack">
-        <div class="wood-plaque location-plaque">
+        <details class="cozy-disclosure location-plaque" id="town-details">
+          <summary class="town-summary"><span class="town-pin" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12Z" fill="#e6a389" stroke="#735a48" stroke-width="1.6"/><circle cx="12" cy="9" r="2.7" fill="#fff6df"/></svg></span><span class="town-copy">
           <div class="plaque-title" id="location-label">หอนาฬิการาชบุรี · จุดเริ่มต้น (0 ม.)</div>
-          <div class="plaque-meta">
-            <span class="meta-chip" id="online-badge">ออนไลน์: 1 คน (เซิร์ฟเวอร์รวม)</span>
-            <span class="meta-sep">•</span>
+          <span class="meta-chip" id="online-badge">ออนไลน์: 1 คน (เซิร์ฟเวอร์รวม)</span></span><span class="cozy-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="cozy-town-panel"><div class="plaque-meta">
             <span class="meta-chip" id="robinson-dist">ถึงโรบินสัน: 1,200 ม.</span>
           </div>
           <div class="plaque-submeta">
@@ -42,7 +43,6 @@
             <span id="fps-badge">FPS: -- (-- ms)</span>
             <button id="shop-guide" class="shop-guide-btn" type="button" aria-pressed="false" title="เส้นทางไปร้านสะดวกซื้อในซอยร่มไม้">ร้านชุมชน ↗</button>
           </div>
-        </div>
 
         <!-- Active Quest Mini-Tracker -->
         <div id="quest-tracker" class="wood-plaque quest-tracker hidden">
@@ -52,15 +52,19 @@
           </div>
           <div id="quest-tracker-desc" class="quest-tracker-desc">เปิดกระดานเควสเพื่อรับภารกิจในเมืองราชบุรี</div>
         </div>
+          </div>
+        </details>
       </div>
 
-      <div class="hud-actions">
+      <details class="cozy-disclosure cozy-menu" id="game-menu">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="5" fill="#d9e4ba" stroke="#5c7554" stroke-width="1.5"/><path d="M8 9h8M8 12h8M8 15h5" stroke="#354d3b" stroke-width="1.8" stroke-linecap="round"/></svg> สมุดเที่ยว <span class="cozy-chevron" aria-hidden="true">⌄</span></summary>
+        <div class="hud-actions cozy-menu-panel">
         <button id="btn-time" class="classic-icon-btn wide-btn" title="เปลี่ยนเวลา เช้า / เย็น / ค่ำเปิดไฟ (T)" aria-label="เปลี่ยนเวลาในเกม">เวลา <span class="quest-pill" id="time-pill">เช้า</span></button>
         <button id="btn-quests" class="classic-icon-btn wide-btn" title="กระดานเควสเมืองราชบุรี" aria-label="เปิดกระดานเควส">
           <span>เควส</span>
           <span class="quest-count-pill" id="quest-done-pill">0/3</span>
         </button>
-        <button id="btn-music" class="classic-icon-btn" title="เพลงกล่องดนตรีและเสียงบรรยากาศ" aria-label="ตั้งค่าเพลงและเสียง">
+        <button id="btn-music" class="classic-icon-btn" title="เพลงกล่องดนตรีและเสียงบรรยากาศ" aria-label="ตั้งค่าเพลงและเสียง">เพลง
           <svg viewBox="0 0 16 16" class="px-icon" aria-hidden="true">
             <path d="M6 3h7v2H8v6a2.5 2.5 0 1 1-2-2.45V3zm5 2h2v5a2.5 2.5 0 1 1-2-2.45V5z" fill="currentColor"/>
           </svg>
@@ -83,15 +87,16 @@
             <span>เสียงบรรยากาศเมืองและจักรยาน</span>
           </label>
         </div>
-        <button id="btn-notebook" class="classic-icon-btn" title="สมุดความทรงจำ 2010-2020" aria-label="เปิดสมุดความทรงจำ">
+        <button id="btn-notebook" class="classic-icon-btn" title="สมุดความทรงจำ 2010-2020" aria-label="เปิดสมุดความทรงจำ">ของสะสม
           <svg viewBox="0 0 16 16" class="px-icon" aria-hidden="true">
             <path d="M3 2h9v12H3V2zm2 2v8h5V4H5zm1 1h3v1H6V5zm0 2h3v1H6V7z" fill="currentColor"/>
           </svg>
         </button>
         <button id="btn-conn" class="classic-icon-btn" title="สถานะเซิร์ฟเวอร์รวม Rust" aria-label="ดูสถานะการเชื่อมต่อ">
-          <span class="conn-dot" id="conn-dot"></span>
+          ออนไลน์ <span class="conn-dot" id="conn-dot"></span>
         </button>
       </div>
+      </details>
     </header>
 
     <!-- Toast banner & Tandem Bicycle Prompt -->
@@ -133,6 +138,7 @@
 
     <!-- Desktop Bottom Bar: Emotes + Quick Chat + Classic Hints -->
     <footer id="hud-bottom" class="hud-hidden">
+      <details class="cozy-disclosure cozy-social" id="social-menu"><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" fill="#f6d3af" stroke="#8e664d" stroke-width="1.5"/><path d="M7 11h1m4 0h1m4 0h1" stroke="#73533e" stroke-width="2.7" stroke-linecap="round"/></svg> คุยกับเพื่อน</summary><div class="cozy-social-panel">
       <div class="emote-dock wood-box">
         <button class="emote-btn" data-emote="สวัสดี!" title="โบกมือทักทาย (1)">ทักทาย</button>
         <button class="emote-btn" data-emote="ซ้อนท้ายมั้ย?" title="ชวนซ้อนท้ายจักรยาน (2)">ชวนซ้อน</button>
@@ -152,7 +158,8 @@
         <span><b>B</b> จักรยาน</span>
         <span><b>F</b> ซ้อนท้าย</span>
         <span><b>Space</b> กระโดด</span>
-      </div>
+        <span><b>E</b> ใช้งาน</span><span><b>G</b> กิน</span><span><b>C</b> คุย NPC</span><span><b>J</b> งาน</span>
+      </div></div></details>
     </footer>
 
     <!-- Mobile Landscape Touch Controls -->
@@ -175,6 +182,7 @@
     <div id="title-overlay" class="overlay-backdrop">
       <div class="postcard-window wood-box">
         <div class="postcard-header">
+          <div class="postcard-flower" aria-hidden="true">✿</div>
           <div class="stamp-tag">สเกล 1:1 · หอนาฬิกา → โรบินสัน ราชบุรี (1.2 กม.)</div>
           <h1>วันวานริมแม่กลอง</h1>
           <p class="subtitle">แวะพักใจในเมืองราชบุรี · เดินเที่ยว คุยกับเพื่อนบ้าน ปั่นจักรยาน และแวะซื้อของร้านชุมชน</p>
@@ -206,7 +214,7 @@
             </label>
           </div>
 
-          <button id="btn-enter" class="classic-btn large">เข้าสู่เซิร์ฟเวอร์รวมเมืองราชบุรี</button>
+          <button id="btn-enter" class="classic-btn large">ออกเดินเล่นกันเถอะ →</button>
           <p class="postcard-footnote">เมื่อเชื่อมต่อเซิร์ฟเวอร์ออนไลน์ ผู้เล่นจะอยู่ในเมืองเดียวกัน ไม่ต้องสร้างห้อง</p>
         </div>
       </div>
