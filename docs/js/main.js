@@ -1,6 +1,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { buildRatchaburiWorld, MEMORY_ITEMS_DEF, QUESTS_DEF } from './world.js';
 import { PixelCharacter } from './player.js';
+import { preloadAvatars, avatarGender } from './avatar-v7.js';
+preloadAvatars();
 import { MusicBoxPlayer } from './musicbox.js';
 import { MultiplayerClient } from './net.js';
 import { buildExtras, inPier, PIER } from './extras.js';
@@ -239,7 +241,7 @@ const selfState = {
   collected: 0,
 };
 
-const selfAvatar = new PixelCharacter({ name: selfState.name, shirt: selfState.shirt, isSelf: true });
+const selfAvatar = new PixelCharacter({ name: selfState.name, shirt: selfState.shirt, isSelf: true, gender:characterGender });
 selfAvatar.group.position.set(selfState.x, 0, selfState.z);
 selfAvatar.group.rotation.y = selfState.rot;
 scene.add(selfAvatar.group);
@@ -272,7 +274,7 @@ function beginLifeAction(kind,duration=1.6,done){
 }
 function setCharacterGender(gender){
   if(joined&&(bathrooms.contains(selfState.x,selfState.z)||bathroomController.isBusy)){showToast('เปลี่ยนเพศตัวละครเมื่อออกจากห้องน้ำแล้วนะ',3000);return false;}
-  if(!life.setGender(gender))return false;characterGender=gender;selfState.gender=gender;if(genderPicker)genderPicker.value=gender;return true;
+  if(!life.setGender(gender))return false;characterGender=gender;selfState.gender=gender;selfAvatar.setGender(gender);if(genderPicker)genderPicker.value=gender;if(joined)net.sendState(selfState,true);return true;
 }
 if(genderPicker)genderPicker.addEventListener('change',()=>{if(!setCharacterGender(genderPicker.value))genderPicker.value=characterGender;});
 function otherModal(){return foodMenu.open||npcDialog.isOpen||shop.isOpen||jobs.isOpen||bathroomController.isBusy||!!lifeAction;}
@@ -425,7 +427,7 @@ const net = new MultiplayerClient({
   onPlayerLeave(id) {
     const rp = remotePlayers.get(id);
     if (rp) {
-      scene.remove(rp.avatar.group);
+      scene.remove(rp.avatar.group);rp.avatar.dispose();
       remotePlayers.delete(id);
       if (selfState.riding_on === id) {
         dismountTandem('เพื่อนออกจากเซิร์ฟเวอร์แล้ว ลงจากเบาะซ้อนท้ายอัตโนมัติ');
@@ -438,7 +440,7 @@ const net = new MultiplayerClient({
 function upsertRemotePlayer(p) {
   let rp = remotePlayers.get(p.id);
   if (!rp) {
-    const avatar = new PixelCharacter({ name: p.name || `เพื่อน #${p.id}`, shirt: p.shirt || '#7dc2e8' });
+    const avatar = new PixelCharacter({ name: p.name || `เพื่อน #${p.id}`, shirt: p.shirt || '#7dc2e8', gender:avatarGender(p.gender) });
     avatar.group.position.set(p.x || 0, p.y || 0, p.z || 6);
     avatar.group.rotation.y = p.rot || 0;
     scene.add(avatar.group);
@@ -459,6 +461,7 @@ function upsertRemotePlayer(p) {
     remotePlayers.set(p.id, rp);
   }
   rp.name = p.name || rp.name;
+  rp.avatar.setGender(avatarGender(p.gender));
   rp.avatar.setAppearance(rp.name, p.shirt);
   rp.bike = !!p.bike;
   rp.riding_on = p.riding_on || 0;
@@ -1118,6 +1121,7 @@ window.__GAME_DEBUG__ = {
     selfState: { ...selfState },
     camera: {...orbitCamera.getState(),actualDistance:cameraDistance,position:{x:camera.position.x,y:camera.position.y,z:camera.position.z},joystick:{active:joy.active,dx:joy.dx,dy:joy.dy}},
     remoteCount: remotePlayers.size,
+    avatar:selfAvatar.avatarDetails(),remoteAvatars:[...remotePlayers.values()].map(rp=>rp.avatar.avatarDetails()),
     netMode:net.mode,
     nearbyNpc:nearbyNpc?.id??null,
     npcCount:dialogueNpcs.length,

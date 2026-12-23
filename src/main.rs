@@ -24,6 +24,7 @@ struct PlayerState {
     id: u64,
     name: String,
     shirt: String,
+    gender: String,
     x: f64,
     y: f64,
     z: f64,
@@ -41,10 +42,11 @@ struct PlayerState {
 impl PlayerState {
     fn to_json(&self) -> String {
         format!(
-            "{{\"id\":{},\"name\":\"{}\",\"shirt\":\"{}\",\"x\":{:.3},\"y\":{:.3},\"z\":{:.3},\"rot\":{:.3},\"moving\":{},\"bike\":{},\"riding_on\":{},\"held\":\"{}\",\"seated\":{},\"emote\":\"{}\",\"chat\":\"{}\",\"collected\":{}}}",
+            "{{\"id\":{},\"name\":\"{}\",\"shirt\":\"{}\",\"gender\":\"{}\",\"x\":{:.3},\"y\":{:.3},\"z\":{:.3},\"rot\":{:.3},\"moving\":{},\"bike\":{},\"riding_on\":{},\"held\":\"{}\",\"seated\":{},\"emote\":\"{}\",\"chat\":\"{}\",\"collected\":{}}}",
             self.id,
             json_escape(&self.name),
             json_escape(&self.shirt),
+            json_escape(&self.gender),
             self.x,
             self.y,
             self.z,
@@ -336,6 +338,7 @@ fn handle_websocket(mut read_stream: TcpStream, world: Arc<Mutex<WorldState>>) {
             id,
             name: format!("เด็กเมืองโอ่ง #{}", id),
             shirt: "#f4f0e6".to_string(),
+            gender: "male".to_string(),
             x: spawn_angle.cos() * 3.2,
             y: 0.0,
             z: 6.5 + spawn_angle.sin() * 2.4,
@@ -454,6 +457,11 @@ fn process_client_message(player_id: u64, msg: &str, world: &Arc<Mutex<WorldStat
             let trimmed: String = shirt.trim().chars().take(16).collect();
             if trimmed.starts_with('#') {
                 client.player.shirt = trimmed;
+            }
+        }
+        if let Some(gender) = extract_json_string(msg, "gender") {
+            if gender == "male" || gender == "female" {
+                client.player.gender = gender;
             }
         }
         if let Some(x) = extract_json_f64(msg, "x") {

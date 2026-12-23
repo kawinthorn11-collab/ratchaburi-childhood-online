@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { heldDish } from './menus.js';
 import { mealProp } from './meal-prop.js';
+import { avatarGender, loadAvatarTemplate, createSoftAnimeAvatar } from './avatar-v7.js';
 
 function drawLabel(ctx, w, h, text, isBubble) {
   ctx.clearRect(0, 0, w, h);
@@ -63,7 +64,7 @@ function makeLabelSprite(text, isBubble = false) {
 
 // Cute, expressive, smooth stylized character that harmonizes with the realistic bright world
 export class PixelCharacter {
-  constructor({ name = 'เด็กเมืองโอ่ง', shirt = '#f6f1e3', isSelf = false } = {}) {
+  constructor({ name = 'เด็กเมืองโอ่ง', shirt = '#f6f1e3', isSelf = false, gender = 'male' } = {}) {
     this.group = new THREE.Group();
     this.isSelf = isSelf;
     this.walkPhase = 0;
@@ -246,6 +247,37 @@ export class PixelCharacter {
     this.bubbleLabel = makeLabelSprite('', true);
     this.bubbleLabel.sprite.position.set(0, 3.05, 0);
     this.group.add(this.bubbleLabel.sprite);
+    this.ownedGeometry=new Set();this.ownedMaterials=new Set();
+    this.group.traverse(o=>{if(o.geometry)this.ownedGeometry.add(o.geometry);if(o.material)this.ownedMaterials.add(o.material);});
+    this.legacyRigChildren=[...this.rig.children];
+    this.legacyArmMeshes=[...this.leftArm.children,...this.rightArm.children].filter(o=>o!==this.heldGroup&&o!==this.utensil);
+    this.softAvatar=null;this.appearanceShirt=shirt;this.avatarGeneration=0;this.disposed=false;
+    this.setGender(gender);
+  }
+  setGender(gender) {
+    gender=avatarGender(gender);
+    if(this.avatarGender===gender)return;
+    this.avatarGender=gender;const generation=++this.avatarGeneration;
+    loadAvatarTemplate(gender).then(template=>{
+      if(this.disposed||generation!==this.avatarGeneration)return;
+      const visual=createSoftAnimeAvatar(template,gender);
+      if(this.softAvatar){this.rightArm.add(this.heldGroup,this.utensil);this.softAvatar.dispose();}
+      for(const o of this.legacyRigChildren)if(o!==this.leftArm&&o!==this.rightArm)o.visible=false;
+      for(const o of this.legacyArmMeshes)o.visible=false;
+      this.softAvatar=visual;this.rig.add(visual.root);
+      visual.setShirt(this.appearanceShirt);
+      visual.handAnchor.add(this.heldGroup);visual.utensilAnchor.add(this.utensil);
+      this.heldGroup.position.set(0,-.017,.04);this.utensil.position.set(.008,-.063,.014);
+      this.nameLabel.sprite.position.y=1.99;this.nameLabel.sprite.scale.set(1.55,.36,1);this.bubbleLabel.sprite.position.y=2.54;this.bubbleLabel.sprite.scale.set(2.1,.66,1);
+    }).catch(()=>{/* Keep the existing or legacy avatar if an asset fails to load. */});
+  }
+  dispose() {
+    this.disposed=true;this.avatarGeneration++;
+    if(this.softAvatar){this.rightArm.add(this.heldGroup,this.utensil);this.softAvatar.dispose();this.softAvatar=null;}
+    this.nameLabel.tex.dispose();this.bubbleLabel.tex.dispose();for(const g of this.ownedGeometry)g.dispose();for(const m of this.ownedMaterials)m.dispose();
+  }
+  avatarDetails() {
+    return {gender:this.avatarGender,loadedGender:this.softAvatar?.gender??null,ready:!!this.softAvatar,triangles:this.softAvatar?.triangles??0,drawCalls:this.softAvatar?.drawCalls??0,pose:this.bikeMode?'bike':this.passengerMode?'passenger':this.seatedMode?'seated':this.lifePose?.action||'standing'};
   }
 
   _buildBicycle() {
@@ -294,8 +326,8 @@ export class PixelCharacter {
     bike.add(basket);
 
     // Driver saddle
-    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.34), leatherMat);
-    saddle.position.set(0, 0.78, -0.02);
+    const saddle = new THREE.Mesh(new THREE.SphereGeometry(1,14,8), leatherMat);
+    saddle.scale.set(.085,.032,.145);saddle.position.set(0,.785,-.07);
     bike.add(saddle);
 
     // Rear passenger rack & soft cushion (เบาะซ้อนท้าย!)
@@ -307,6 +339,16 @@ export class PixelCharacter {
     rearCushion.position.set(0, 0.81, -0.68);
     bike.add(rearCushion);
 
+    // Real visible axle/cranks follow the model's opposite foot targets.
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(.024,.024,.34,8),chromeMat);
+    axle.rotation.z=Math.PI/2;axle.position.set(0,.38,0);bike.add(axle);
+    this.pedals=[];
+    for(const side of [-1,1]){
+      const crank=new THREE.Group();crank.position.set(side*.105,.38,0);
+      const rod=new THREE.Mesh(new THREE.BoxGeometry(.026,.026,.105),chromeMat);rod.position.z=.0525;crank.add(rod);
+      const pedal=new THREE.Mesh(new THREE.BoxGeometry(.105,.024,.09),tireMat);pedal.position.z=.105;crank.add(pedal);
+      bike.add(crank);this.pedals.push({crank,pedal});
+    }
     return bike;
   }
 
@@ -329,7 +371,7 @@ export class PixelCharacter {
   }
 
   setAppearance(name, shirt) {
-    if (shirt) this.shirtMat.color.set(shirt);
+    if (shirt) {this.shirtMat.color.set(shirt);this.appearanceShirt=shirt;this.softAvatar?.setShirt(shirt);}
     if (name) {
       drawLabel(this.nameLabel.ctx, this.nameLabel.canvas.width, this.nameLabel.canvas.height, name, false);
       this.nameLabel.tex.needsUpdate = true;
@@ -510,6 +552,7 @@ export class PixelCharacter {
     const push = (moving ? Math.sin(this.walkPhase) * 2.2 : 0) - accel * 0.45;
     this.swingV = (this.swingV || 0) + (push - (this.heldGroup.rotation.x) * 55 - (this.swingV || 0) * 4.5) * step;
     this.heldGroup.rotation.x += this.swingV * step;
+    if(this.softAvatar)this.heldGroup.rotation.x=THREE.MathUtils.clamp(this.heldGroup.rotation.x,-.22,.22);
     if (this.seatedMode) {
       // Cozy seated dining pose on a roadside or riverside stool!
       this.rig.position.y = -0.13 + Math.sin(elapsed * 2.0) * 0.012;
@@ -566,6 +609,11 @@ export class PixelCharacter {
 
     this.leftArm.rotation.z = this.rightArm.rotation.z = 0;
     this.applyLifePose(moving, elapsed);
+    if(this.bikeMode)for(let i=0;i<this.pedals.length;i++){
+      const a=this.walkPhase+i*Math.PI;this.pedals[i].crank.rotation.x=-a;this.pedals[i].pedal.rotation.x=a;
+    }
+    this.softAvatar?.pose({leftArm:this.leftArm.rotation,rightArm:this.rightArm.rotation,leftLeg:this.leftLeg.rotation,rightLeg:this.rightLeg.rotation,moving,bike:this.bikeMode,passenger:this.passengerMode,seated:this.seatedMode,held:!!this.heldItem,eating:this.mealGroup.visible,action:this.lifePose?.action,progress:this.lifePose?.progress,phase:this.walkPhase,elapsed});
+
 
     if (this.bubbleTimer > 0) {
       this.bubbleTimer -= dt;
